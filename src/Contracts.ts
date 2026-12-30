@@ -1,4 +1,4 @@
-export type ModelProvider = 'antigravity' | 'claude' | 'codex' | 'pi'
+export type ModelProvider = 'antigravity' | 'claude' | 'codex' | 'freehand' | 'pi'
 
 export type ToolProvider = 'claude' | 'codex'
 

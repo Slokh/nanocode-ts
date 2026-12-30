@@ -162,7 +162,9 @@ export function config<E extends App.Env>(
     model,
     ...(descriptor.thinking === undefined ? {} : { thinking: descriptor.thinking }),
     ...limits,
-    ...((descriptor.provider === 'claude' || descriptor.provider === 'pi') &&
+    ...((descriptor.provider === 'claude' ||
+      descriptor.provider === 'freehand' ||
+      descriptor.provider === 'pi') &&
     descriptor.max_output_tokens !== undefined
       ? { max_tokens: descriptor.max_output_tokens }
       : {}),
@@ -180,7 +182,7 @@ export function config<E extends App.Env>(
           ? descriptor.subscription
             ? 'https://daily-cloudcode-pa.googleapis.com'
             : 'https://generativelanguage.googleapis.com'
-          : provider === 'pi'
+          : provider === 'freehand' || provider === 'pi'
             ? wire === 'claude'
               ? `https://api.anthropic.com/v1/messages${descriptor.subscription ? '?beta=true' : ''}`
               : codexEndpoint
@@ -216,16 +218,21 @@ export function config<E extends App.Env>(
     executor: descriptor.executor_id,
     ...(child
       ? { subagents: false, child_lineage: child.spec.lineage }
-      : provider === 'pi' || provider === 'antigravity'
+      : provider === 'freehand' || provider === 'pi' || provider === 'antigravity'
         ? { subagents: false }
         : (descriptor.subagents ?? app.subagents) === undefined
           ? {}
           : { subagents: descriptor.subagents ?? app.subagents }),
-    ...(app.remoteSubagents && !child && provider !== 'pi' && provider !== 'antigravity'
+    ...(app.remoteSubagents &&
+    !child &&
+    provider !== 'freehand' &&
+    provider !== 'pi' &&
+    provider !== 'antigravity'
       ? { remote_children: true }
       : {}),
     ...((app.durableSubagents || app.remoteSubagents) &&
     !child &&
+    provider !== 'freehand' &&
     provider !== 'pi' &&
     provider !== 'antigravity' &&
     (descriptor.subagents ?? app.subagents) !== false

@@ -122,6 +122,18 @@ impl ToolSelections {
                     .chain(pi_tools.iter())
                     .map(|name| (*name).to_owned()),
             );
+        #[cfg(feature = "freehand")]
+        selections
+            .entry("freehand".to_owned())
+            .or_insert_with(|| ToolSelection {
+                include: Some(
+                    nanocode::freehand::HAND_TOOLS
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect(),
+                ),
+                exclude: Vec::new(),
+            });
         #[cfg(feature = "pi")]
         selections
             .entry("pi".to_owned())

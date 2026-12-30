@@ -737,6 +737,7 @@ export function compose<E extends Env>(
         ...(storedProvider === 'antigravity' ||
         storedProvider === 'claude' ||
         storedProvider === 'codex' ||
+        storedProvider === 'freehand' ||
         storedProvider === 'pi'
           ? { provider: storedProvider }
           : {}),

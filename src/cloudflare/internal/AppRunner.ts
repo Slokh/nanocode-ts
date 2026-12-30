@@ -771,9 +771,10 @@ export function invalidTurn(
     input.provider !== 'antigravity' &&
     input.provider !== 'claude' &&
     input.provider !== 'codex' &&
+    input.provider !== 'freehand' &&
     input.provider !== 'pi'
   )
-    return json({ error: 'provider must be antigravity, claude, codex or pi' }, 400)
+    return json({ error: 'provider must be antigravity, claude, codex, freehand or pi' }, 400)
   if (input.model !== undefined && (typeof input.model !== 'string' || !input.model))
     return json({ error: 'model must be a nonempty model ID' }, 400)
   if (

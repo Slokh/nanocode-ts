@@ -7,6 +7,8 @@ const requestHeaders: Record<Contracts.ModelProvider, RegExp> = {
   claude: /^(accept|content-type|anthropic-version|anthropic-beta|x-nanocode-hedge)$/,
   codex:
     /^(accept|content-type|openai-beta|originator|session_id|session-id|thread-id|x-client-request-id|x-codex-beta-features|x-codex-exclude|x-codex-exclude-stream-fields|x-codex-turn-metadata|x-codex-turn-state|x-codex-window-id|x-nanocode-hedge|x-openai-internal-codex-responses-lite|x-session-affinity)$/,
+  freehand:
+    /^(accept|content-type|anthropic-version|anthropic-beta|openai-beta|originator|session_id|session-id|thread-id|x-nanocode-hedge)$/,
   pi: /^(accept|content-type|anthropic-version|anthropic-beta|openai-beta|originator|session_id|session-id|thread-id|x-nanocode-hedge)$/,
 }
 
@@ -492,7 +494,7 @@ function streamedRoute(
       return { path: '/v1/chat/completions', provider: 'workers-ai' }
     return undefined
   }
-  if (provider === 'pi') {
+  if (provider === 'freehand' || provider === 'pi') {
     if (pathname.endsWith('/count_tokens'))
       return { path: '/v1/messages/count_tokens', provider: 'anthropic' }
     if (pathname.endsWith('/messages')) return { path: '/v1/messages', provider: 'anthropic' }

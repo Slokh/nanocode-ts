@@ -92,6 +92,8 @@ enum Provider {
     #[cfg(feature = "codex")]
     #[cfg_attr(nanocode_codex_only, default)]
     Codex,
+    #[cfg(feature = "freehand")]
+    Freehand,
     #[cfg(feature = "pi")]
     Pi,
 }
@@ -252,6 +254,10 @@ impl Provider {
             Self::Claude => ModelSelection::Claude(ClaudeModel::Opus55),
             #[cfg(feature = "codex")]
             Self::Codex => ModelSelection::Codex(Model::Sol),
+            #[cfg(feature = "freehand")]
+            Self::Freehand => nanocode::freehand::FreehandHarness::selection(
+                nanocode::freehand::DEFAULT_MODEL,
+            ),
             #[cfg(feature = "pi")]
             Self::Pi => nanocode::pi::PiHarness::selection(nanocode::pi::DEFAULT_MODEL),
         }
@@ -271,6 +277,8 @@ impl Provider {
                 .parse::<Model>()
                 .map(ModelSelection::Codex)
                 .map_err(|error| format!("model {model}: {error}"))?,
+            #[cfg(feature = "freehand")]
+            Self::Freehand => nanocode::freehand::FreehandHarness::selection(model),
             #[cfg(feature = "pi")]
             Self::Pi => nanocode::pi::PiHarness::selection(model),
         };
@@ -316,6 +324,7 @@ struct Hedge {
 }
 
 type Endpoints = (
+    Option<Endpoint>,
     Option<Endpoint>,
     Option<Endpoint>,
     Option<Endpoint>,
@@ -690,13 +699,15 @@ impl Configuration {
                 Err("providers.codex names the session's own provider, which the top-level fields configure".into())
             }
             #[cfg(not(nanocode_codex_only))]
-            Provider::Claude => Ok((Some(root), codex, None, None)),
+            Provider::Claude => Ok((Some(root), codex, None, None, None)),
             #[cfg(feature = "codex")]
-            Provider::Codex => Ok((claude, Some(root), None, None)),
+            Provider::Codex => Ok((claude, Some(root), None, None, None)),
             #[cfg(feature = "antigravity")]
-            Provider::Antigravity => Ok((claude, codex, Some(root), None)),
+            Provider::Antigravity => Ok((claude, codex, Some(root), None, None)),
+            #[cfg(feature = "freehand")]
+            Provider::Freehand => Ok((claude, codex, None, Some(root), None)),
             #[cfg(feature = "pi")]
-            Provider::Pi => Ok((claude, codex, None, Some(root))),
+            Provider::Pi => Ok((claude, codex, None, None, Some(root))),
         }
     }
 }
@@ -936,6 +947,8 @@ impl WorkspaceToolSelection {
             (Self::Providers { codex, .. }, Provider::Codex) => *codex,
             #[cfg(feature = "antigravity")]
             (Self::Providers { .. }, Provider::Antigravity) => None,
+            #[cfg(feature = "freehand")]
+            (Self::Providers { .. }, Provider::Freehand) => None,
             #[cfg(feature = "pi")]
             (Self::Providers { .. }, Provider::Pi) => None,
         }
@@ -970,6 +983,8 @@ impl WebSearch {
             (Self::Providers { codex, .. }, Provider::Codex) => *codex,
             #[cfg(feature = "antigravity")]
             (Self::Providers { .. }, Provider::Antigravity) => true,
+            #[cfg(feature = "freehand")]
+            (Self::Providers { .. }, Provider::Freehand) => true,
             #[cfg(feature = "pi")]
             (Self::Providers { .. }, Provider::Pi) => true,
         }
@@ -1540,6 +1555,12 @@ fn build_workspace_tools(
             Arc::new(workspace::HostFiles),
             Arc::new(workspace::HostShell),
         ),
+        #[cfg(feature = "freehand")]
+        (WorkspaceTools::All, Provider::Freehand) => nanocode::freehand::host_tools(
+            root.into(),
+            Arc::new(workspace::HostFiles),
+            Arc::new(workspace::HostShell),
+        ),
         #[cfg(feature = "pi")]
         (WorkspaceTools::All, Provider::Pi) => nanocode::pi::host_tools(
             root.into(),
@@ -1701,7 +1722,7 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     if let Some(policy) = &hand_tools_policy
         && let Some(backend) = policy
             .keys()
-            .find(|backend| !matches!(backend.as_str(), "codex" | "claude" | "pi"))
+            .find(|backend| !matches!(backend.as_str(), "codex" | "claude" | "freehand" | "pi"))
     {
         return Err(configuration(format!(
             "unsupported hand_tools backend: {backend}"
@@ -1752,9 +1773,10 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     let environment = resolve(environment)?;
     #[cfg(nanocode_codex_only)]
     let _ = resolve(environment)?;
-    let (claude, codex, antigravity, pi_endpoint) = config.endpoints().map_err(configuration)?;
+    let (claude, codex, antigravity, freehand_endpoint, pi_endpoint) =
+        config.endpoints().map_err(configuration)?;
     #[cfg(not(feature = "code-mode"))]
-    if codex.is_some() || antigravity.is_some() || pi_endpoint.is_some() || code_mode {
+    if codex.is_some() || antigravity.is_some() || freehand_endpoint.is_some() || pi_endpoint.is_some() || code_mode {
         return Err(configuration(
             "this module runs Claude sessions without Code Mode cells: leave providers.codex unset and code_mode unset or false",
         ));
@@ -1768,6 +1790,10 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     #[cfg(all(feature = "code-mode", not(feature = "antigravity")))]
     if antigravity.is_some() {
         return Err(configuration("this module was built without the antigravity provider"));
+    }
+    #[cfg(all(feature = "code-mode", not(feature = "freehand")))]
+    if freehand_endpoint.is_some() {
+        return Err(configuration("this module was built without the freehand provider"));
     }
     #[cfg(all(feature = "code-mode", not(feature = "pi")))]
     if pi_endpoint.is_some() {
@@ -1803,6 +1829,8 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
         Provider::Codex => ClaudeModel::Opus55.as_str(),
         #[cfg(feature = "antigravity")]
         Provider::Antigravity => ClaudeModel::Opus55.as_str(),
+        #[cfg(feature = "freehand")]
+        Provider::Freehand => ClaudeModel::Opus55.as_str(),
         #[cfg(feature = "pi")]
         Provider::Pi => ClaudeModel::Opus55.as_str(),
     };
@@ -1900,6 +1928,8 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                 Provider::Claude => Some(Model::Sol),
                 #[cfg(feature = "antigravity")]
                 Provider::Antigravity => Some(Model::Sol),
+                #[cfg(feature = "freehand")]
+                Provider::Freehand => Some(Model::Sol),
                 #[cfg(feature = "pi")]
                 Provider::Pi => Some(Model::Sol),
             };
@@ -2019,6 +2049,8 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             Provider::Codex => host_search[1] || codex_hosted_search || codex_is_anthropic,
             #[cfg(feature = "antigravity")]
             Provider::Antigravity => true,
+            #[cfg(feature = "freehand")]
+            Provider::Freehand => true,
             #[cfg(feature = "pi")]
             Provider::Pi => true,
         };
@@ -2046,6 +2078,8 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                 }),
             #[cfg(feature = "antigravity")]
             Provider::Antigravity => None,
+            #[cfg(feature = "freehand")]
+            Provider::Freehand => None,
             #[cfg(feature = "pi")]
             Provider::Pi => None,
         }
@@ -2116,12 +2150,16 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                             let is_pi = matches!(family, Provider::Pi);
                             #[cfg(not(feature = "pi"))]
                             let is_pi = false;
+                            #[cfg(feature = "freehand")]
+                            let is_freehand = matches!(family, Provider::Freehand);
+                            #[cfg(not(feature = "freehand"))]
+                            let is_freehand = false;
                             #[cfg(not(nanocode_codex_only))]
                             let is_claude_direct =
                                 claude_direct && matches!(family, Provider::Claude);
                             #[cfg(nanocode_codex_only)]
                             let is_claude_direct = false;
-                            is_pi || is_claude_direct
+                            is_freehand || is_pi || is_claude_direct
                         })
                     })
                     .chain(shared.iter())
@@ -2165,9 +2203,11 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                 (Provider::Codex, Provider::Codex) => true,
                 #[cfg(feature = "antigravity")]
                 (Provider::Antigravity, Provider::Antigravity) => true,
+                #[cfg(feature = "freehand")]
+                (Provider::Freehand, Provider::Freehand) => true,
                 #[cfg(feature = "pi")]
                 (Provider::Pi, Provider::Pi) => true,
-                #[cfg(all(not(nanocode_codex_only), any(feature = "codex", feature = "antigravity", feature = "pi")))]
+                #[cfg(all(not(nanocode_codex_only), any(feature = "codex", feature = "antigravity", feature = "freehand", feature = "pi")))]
                 _ => false,
             };
             if own {
@@ -2216,6 +2256,72 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             &|names| nanocode::RuntimeBackend::gate_extract(&harness, names),
         )?;
         builder = builder.google(harness).tools(tools);
+    }
+    #[cfg(feature = "freehand")]
+    if let Some(root) = freehand_endpoint {
+        use nanocode::freehand::FreehandBuilder;
+        let is_claude_model = matches!(
+            nanocode::freehand::ProviderKind::for_model(model.as_str()),
+            nanocode::freehand::ProviderKind::Anthropic
+        );
+        let anthropic_url = if is_claude_model
+            && !root.endpoint.trim().is_empty()
+            && !root.endpoint.contains("api.openai.com")
+            && !root.endpoint.contains("chatgpt.com")
+        {
+            root.endpoint.clone()
+        } else {
+            nanocode::freehand::DEFAULT_ANTHROPIC_BASE_URL.to_owned()
+        };
+        let openai_url = if !is_claude_model
+            && !root.endpoint.trim().is_empty()
+            && !root.endpoint.contains("api.anthropic.com")
+        {
+            root.endpoint.clone()
+        } else if root.subscription {
+            nanocode::freehand::DEFAULT_CODEX_BASE_URL.to_owned()
+        } else {
+            nanocode::freehand::DEFAULT_OPENAI_BASE_URL.to_owned()
+        };
+        let mut harness = nanocode::freehand::FreehandHarness::new()
+            .anthropic(nanocode::freehand::AnthropicEndpoint {
+                base_url: anthropic_url,
+                api_key: None,
+                subscription: root.subscription,
+            })
+            .anthropic_sender(Arc::new(transport::WorkerTransport::CLAUDE))
+            .openai(nanocode::freehand::OpenAiEndpoint {
+                base_url: openai_url,
+                api_key: None,
+                subscription: root.subscription,
+                model_prefix: None,
+            })
+            .sender(Arc::new(transport::WorkerTransport::CODEX))
+            .headless(config.headless)
+            .auto_compact_window_tokens(config.auto_compact_window_tokens);
+        if let Some(max_tokens) = root.max_tokens {
+            harness = harness.max_output_tokens(max_tokens);
+        }
+        if let Some(deadline) = deadline {
+            harness = harness.deadline(nanocode::freehand::Deadline::new(
+                deadline.at_ms,
+                Duration::from_millis(deadline.limit_ms),
+            ));
+        }
+        if let Some(workspace_root) = config.workspace.as_deref() {
+            harness = harness.workspace(workspace_root);
+        }
+        let application = instructions(root.instructions.as_deref());
+        if !application.trim().is_empty() {
+            harness = harness.instructions(application);
+        }
+        let tools = gated(
+            selected(Provider::Freehand)?,
+            nanocode::tool_contract::ToolSettings::DEFAULT,
+            Provider::Freehand,
+            &|names| nanocode::RuntimeBackend::gate_extract(&harness, names),
+        )?;
+        builder = builder.freehand(harness.tools(tools));
     }
     #[cfg(feature = "pi")]
     if let Some(root) = pi_endpoint {
@@ -2431,6 +2537,8 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             }
             #[cfg(feature = "antigravity")]
             Provider::Antigravity => true,
+            #[cfg(feature = "freehand")]
+            Provider::Freehand => true,
             #[cfg(feature = "pi")]
             Provider::Pi => true,
         };

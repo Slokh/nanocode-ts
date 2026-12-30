@@ -393,7 +393,7 @@ export function create(options: create.Options) {
         selection.provider === 'antigravity'
           ? 'Antigravity'
           : selection.provider === 'codex' ||
-              (selection.provider === 'pi' &&
+              ((selection.provider === 'freehand' || selection.provider === 'pi') &&
                 Boolean(selection.model) &&
                 !/^(claude|opus|sonnet|haiku|fable)/i.test(selection.model!))
             ? 'ChatGPT'

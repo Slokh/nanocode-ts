@@ -51,6 +51,7 @@ agents = [
 resume-only = ["dep:memchr", "dep:nanocode-gatelog", "dep:nanocode-zstd"]
 antigravity = ["nanocode/antigravity"]
 codex = ["nanocode/codex"]
+freehand = ["nanocode/freehand"]
 pi = ["nanocode/pi"]
 log-query = ["nanocode/log-query"]
 subagents-lite = ["nanocode/subagents-lite"]
@@ -76,6 +77,7 @@ full = [
     "front",
     "antigravity",
     "board",
+    "freehand",
     "log-query",
     "pi",
     "subagents",
