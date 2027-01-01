@@ -129,6 +129,13 @@ export type AgentEnvironment = {
   git_status?: string
 }
 
+export type AgentPolicy = {
+  system_prompt?: string
+  output_schema?: Record<string, unknown>
+  max_model_calls?: number
+  allowed_hosts?: string[]
+}
+
 export type CyberAccessProgram = 'daybreak_blue' | 'daybreak_red' | 'standard'
 
 export type CodexOptions = {
@@ -211,6 +218,7 @@ export type AgentConfiguration = {
   auto_compact_window_tokens?: number
   codex_options?: CodexOptions
   environment?: AgentEnvironment
+  policy?: AgentPolicy
   tools?: HostTool[]
   web_search?: boolean | Partial<Record<ToolProvider, boolean>>
   workspace?: string

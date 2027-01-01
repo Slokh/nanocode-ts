@@ -58,6 +58,7 @@ use nanocode::{
     backend::Prompt,
     durability::{InitialSettings, SessionRecord, SessionStore},
     hedge::{HedgePolicy, Hedging},
+    host_session::{Environment, Policy},
     session_host::{
         Driven, ImportedTurn, InboxError, LogEntry, LoggedEvent, Replaced, Submission, Submitted,
         TurnInbox, TurnRecord, TurnState,
@@ -485,6 +486,8 @@ struct Configuration {
     #[serde(default)]
     environment: Option<Box<RawValue>>,
     #[serde(default)]
+    policy: Option<Box<RawValue>>,
+    #[serde(default)]
     tools: Vec<tools::HostTool>,
     #[serde(default)]
     web_search: Option<Box<RawValue>>,
@@ -578,81 +581,26 @@ struct Deadline {
     limit_ms: u64,
 }
 
-#[derive(Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Environment {
-    #[serde(default)]
-    cwd: Option<String>,
-    #[serde(default)]
-    date: Option<String>,
-    #[serde(default)]
-    shell: Option<String>,
-    #[serde(default)]
-    timezone: Option<String>,
-    #[serde(default)]
-    project_instructions: Option<String>,
-    #[serde(default)]
-    git_status: Option<String>,
+fn resolve_environment(
+    environment: Environment,
+    workspace: Option<&str>,
+) -> Result<Environment, String> {
+    if let Some(timezone) = environment.timezone()
+        && bridge::local_date(timezone).is_none()
+    {
+        return Err(format!("unknown timezone {timezone}"));
+    }
+    environment
+        .with_workspace(workspace)
+        .map_err(|error| error.to_string())
 }
 
-impl Environment {
-    fn resolve(mut self, workspace: Option<&str>) -> Result<Self, String> {
-        if let Some(timezone) = self.timezone.as_deref()
-            && bridge::local_date(timezone).is_none()
-        {
-            return Err(format!("unknown timezone {timezone}"));
-        }
-        match (self.cwd.as_deref(), workspace) {
-            (Some(cwd), Some(workspace)) if cwd != workspace => Err(format!(
-                "environment.cwd {cwd} differs from workspace {workspace}, where the workspace tools run"
-            )),
-            (None, Some(workspace)) => {
-                self.cwd = Some(workspace.to_owned());
-                Ok(self)
-            }
-            _ => Ok(self),
-        }
-    }
-
-    #[cfg(feature = "codex")]
-    fn codex(&self) -> ExecutionEnvironment {
-        let timezone: Arc<str> = self.timezone.as_deref().unwrap_or("Etc/UTC").into();
-        let zone = Arc::clone(&timezone);
-        let mut environment = ExecutionEnvironment::dated(timezone, move || {
-            bridge::local_date(&zone).unwrap_or_default()
-        });
-        if let Some(cwd) = &self.cwd {
-            environment = environment.working_directory(cwd.as_str());
-        }
-        if let Some(shell) = &self.shell {
-            environment = environment.shell(shell.as_str());
-        }
-        if let Some(text) = &self.project_instructions {
-            environment = environment.project_instructions(text.as_str());
-        }
-        environment
-    }
-
-    #[cfg(not(nanocode_codex_only))]
-    fn claude(&self) -> ClaudeEnvironment {
-        let mut environment = ClaudeEnvironment::new();
-        if let Some(cwd) = &self.cwd {
-            environment = environment.working_directory(cwd.as_str());
-        }
-        if let Some(date) = &self.date {
-            environment = environment.date(date.as_str());
-        }
-        if let Some(shell) = &self.shell {
-            environment = environment.shell(shell.as_str());
-        }
-        if let Some(text) = &self.project_instructions {
-            environment = environment.project_instructions(text.as_str());
-        }
-        if let Some(status) = &self.git_status {
-            environment = environment.git_status(status.as_str());
-        }
-        environment
-    }
+#[cfg(feature = "codex")]
+fn execution_environment(environment: &Environment) -> ExecutionEnvironment {
+    let zone: Arc<str> = environment.timezone().unwrap_or("Etc/UTC").into();
+    ExecutionEnvironment::from_host(environment, move || {
+        bridge::local_date(&zone).unwrap_or_default()
+    })
 }
 
 impl Configuration {
@@ -1741,12 +1689,22 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     let instructions = |application: Option<&str>| application.unwrap_or_default().to_owned();
     let resolve = |environment: Option<Environment>| {
         environment
-            .map(|environment| environment.resolve(config.workspace.as_deref()))
+            .map(|environment| resolve_environment(environment, config.workspace.as_deref()))
             .transpose()
             .map_err(configuration)
     };
     let parsed_environment: Option<Environment> =
         parse_raw_opt(config.environment.take()).map_err(configuration)?;
+    let policy: Policy = parse_raw_or_default(config.policy.take()).map_err(configuration)?;
+    #[cfg(feature = "pi")]
+    let pi = matches!(config.provider, Provider::Pi);
+    #[cfg(not(feature = "pi"))]
+    let pi = false;
+    if !policy.is_empty() && !pi {
+        return Err(configuration(
+            "policy applies to the pi provider only: the other harnesses keep their lab's own prompts",
+        ));
+    }
     #[cfg(feature = "codex")]
     let codex_environment = resolve(match &parsed_environment {
         Some(environment) => Some(environment.clone()),
@@ -1762,11 +1720,8 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     if placement {
         let environment = environment.get_or_insert_with(Environment::default);
         if !claude_direct {
-            environment.project_instructions =
-                Some(match environment.project_instructions.take() {
-                    Some(text) => format!("{text}\n\n{PLACEMENT_INSTRUCTIONS}"),
-                    None => PLACEMENT_INSTRUCTIONS.to_owned(),
-                });
+            *environment =
+                std::mem::take(environment).append_project_instructions(PLACEMENT_INSTRUCTIONS);
         }
     }
     #[cfg(not(nanocode_codex_only))]
@@ -1842,7 +1797,7 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             Arc::clone(&hedging),
             config.stream_tool_input,
             config.auto_compact_window_tokens,
-            environment.as_ref().map(Environment::claude),
+            environment.as_ref().map(ClaudeEnvironment::from_host),
             config.claude_orchestration,
             config.refusal_fallback,
             FinishLevers {
@@ -1944,7 +1899,7 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                 config.headless,
                 config.codesign,
                 config.auto_compact_window_tokens,
-                codex_environment.as_ref().map(Environment::codex),
+                codex_environment.as_ref().map(execution_environment),
                 config.codex_orchestration,
                 config.finish_check,
                 config.persist_finish,
@@ -2349,20 +2304,25 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
         } else {
             nanocode::pi::DEFAULT_OPENAI_BASE_URL.to_owned()
         };
+        let guard = |sender: Arc<dyn nanocode::http::Sender>| match policy.allowed_hosts() {
+            Some(hosts) => hosts.guard(sender),
+            None => sender,
+        };
         let mut harness = nanocode::pi::PiHarness::new()
             .anthropic(nanocode::pi::AnthropicEndpoint {
                 base_url: anthropic_url,
                 api_key: None,
                 subscription: root.subscription,
             })
-            .anthropic_sender(Arc::new(transport::WorkerTransport::CLAUDE))
+            .anthropic_sender(guard(Arc::new(transport::WorkerTransport::CLAUDE)))
             .openai(nanocode::pi::OpenAiEndpoint {
                 base_url: openai_url,
                 api_key: None,
                 subscription: root.subscription,
                 model_prefix: None,
             })
-            .sender(Arc::new(transport::WorkerTransport::CODEX))
+            .sender(guard(Arc::new(transport::WorkerTransport::CODEX)))
+            .policy(&policy)
             .headless(config.headless)
             .auto_compact_window_tokens(config.auto_compact_window_tokens);
         if let Some(max_tokens) = root.max_tokens {

@@ -197,6 +197,7 @@ dependencies = [
  "nanocode-durability",
  "nanocode-gatelog",
  "nanocode-gates",
+ "nanocode-host-session",
  "nanocode-log-query-runtime",
  "nanocode-mcp-events",
  "nanocode-platform",
@@ -380,6 +381,7 @@ dependencies = [
  "nanocode-gatelog",
  "nanocode-gates",
  "nanocode-home",
+ "nanocode-host-session",
  "nanocode-http",
  "nanocode-image",
  "nanocode-io",
@@ -455,6 +457,7 @@ dependencies = [
  "nanocode-gatelog",
  "nanocode-gates",
  "nanocode-home",
+ "nanocode-host-session",
  "nanocode-http",
  "nanocode-image",
  "nanocode-io",
@@ -536,6 +539,7 @@ dependencies = [
  "nanocode-durability",
  "nanocode-gatelog",
  "nanocode-gates",
+ "nanocode-host-session",
  "nanocode-http",
  "nanocode-model-wire",
  "nanocode-platform",
@@ -814,6 +818,16 @@ dependencies = [
  "nanocode-sync",
  "nanocode-sys",
  "serde",
+]
+
+[[package]]
+name = "nanocode-host-session"
+version = "1.0.0"
+dependencies = [
+ "nanocode-http",
+ "nanocode-url",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
