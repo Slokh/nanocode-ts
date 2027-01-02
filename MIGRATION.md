@@ -4,7 +4,7 @@ The Rust side of this package now runs on the SDK's `nanocode-app-host` crate. S
 
 ## Wire types
 
-- The host wire types are generated from the SDK's Rust types into `src/generated/` with `types/`. Run `cargo run --manifest-path types/Cargo.toml` after an SDK pin change to rebuild them.
+- The host wire types are generated from the SDK's Rust types into `src/generated/` with `types/`. Run `cargo run --manifest-path types/Cargo.toml -- src/generated` after an SDK pin change to rebuild them.
 
 ## Shell
 
