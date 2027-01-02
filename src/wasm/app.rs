@@ -16,7 +16,7 @@ use nanocode_app_host::{
     layers::SharedLayer,
     providers::{Accounts, Catalog, Service},
     records::{Recorded, Records},
-    session::SharedSql,
+    session::{SharedSql, Storage},
     settings::{HostShell, McpServerConfig},
 };
 use nanocode_http::layer::Sender;
@@ -148,11 +148,14 @@ impl Host for WorkerHost {
 
     fn records<'a>(
         &'a self,
+        _core: &'a AppCore,
         session: &'a str,
-    ) -> Option<BoxFuture<'a, Result<Arc<dyn Records>, String>>> {
-        Some(Box::pin(async move {
-            super::log(session).await.map(|log| log as Arc<dyn Records>)
-        }))
+    ) -> BoxFuture<'a, Result<Arc<dyn Records>, String>> {
+        Box::pin(async move { super::log(session).await.map(|log| log as Arc<dyn Records>) })
+    }
+
+    fn storage<'a>(&'a self, _data_dir: &'a Path) -> BoxFuture<'a, Result<Storage, String>> {
+        Box::pin(async { Err(REFUSED.to_owned()) })
     }
 
     fn publish<'a>(
