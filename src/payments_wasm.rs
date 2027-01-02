@@ -29,10 +29,11 @@ use serde_json::{Value, json};
 #[link(wasm_import_module = "payments")]
 unsafe extern "C" {
     fn call(id: u32, pointer: *const u8, length: usize);
-    fn respond(id: u32, pointer: *const u8, length: usize);
-    fn emit(pointer: *const u8, length: usize);
     fn clock(monotonic: u32) -> f64;
+    fn emit(pointer: *const u8, length: usize);
+    fn panicked(pointer: *const u8, length: usize);
     fn random(pointer: *mut u8, length: usize);
+    fn respond(id: u32, pointer: *const u8, length: usize);
 }
 
 type Answer = Result<(Value, Vec<u8>), String>;
@@ -416,6 +417,10 @@ fn install() {
     if INSTALLED.replace(true) {
         return;
     }
+    std::panic::set_hook(Box::new(|info| {
+        let text = info.to_string();
+        unsafe { panicked(text.as_ptr(), text.len()) };
+    }));
     let _ = nanocode_platform::install(Rc::new(Platform));
     nanocode_http::install(Arc::new(Fetch {
         last: AtomicU32::new(0),

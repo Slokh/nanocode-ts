@@ -6,13 +6,6 @@ export type Channels = {
   keep(key: string, entry: string | undefined): Promise<void>
 }
 
-export type Closing = {
-  reason?: string | undefined
-  reference?: string | undefined
-  state: 'closed' | 'failed'
-  url: string
-}
-
 export type Credentials = {
   account: string
   chain_id: number
@@ -102,7 +95,7 @@ function pack(value: unknown, body: Uint8Array = new Uint8Array()) {
   return bytes
 }
 
-function unpack(bytes: Uint8Array) {
+function unpack(bytes: Uint8Array<ArrayBuffer>) {
   const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true)
   return {
     body: bytes.slice(4 + length),
@@ -161,7 +154,7 @@ export async function create(options: create.Options) {
 
   async function perform(
     request: Record<string, unknown>,
-    body: Uint8Array,
+    body: Uint8Array<ArrayBuffer>,
   ): Promise<[unknown, Uint8Array?]> {
     switch (request.op) {
       case 'fetch': {
@@ -217,10 +210,17 @@ export async function create(options: create.Options) {
         return monotonic ? performance.now() : Date.now()
       },
       emit(pointer: number, length: number) {
-        const message = JSON.parse(decoder.decode(memory().subarray(pointer, pointer + length))) as {
+        const message = JSON.parse(
+          decoder.decode(memory().subarray(pointer, pointer + length)),
+        ) as {
           payments: { notice?: string; status?: Status }
         }
         options.onChange?.(message.payments)
+      },
+      panicked(pointer: number, length: number) {
+        throw new PaymentError(
+          `the payments module panicked: ${decoder.decode(memory().subarray(pointer, pointer + length))}`,
+        )
       },
       random(pointer: number, length: number) {
         crypto.getRandomValues(memory().subarray(pointer, pointer + length))
@@ -242,10 +242,10 @@ export async function create(options: create.Options) {
   function exchange<value>(
     value: unknown,
     body?: Uint8Array,
-  ): Promise<{ body: Uint8Array; value: value }> {
+  ): Promise<{ body: Uint8Array<ArrayBuffer>; value: value }> {
     const id = next++
     const bytes = pack(value, body)
-    const done = new Promise<{ body: Uint8Array; value: value }>((resolve, reject) => {
+    const done = new Promise<{ body: Uint8Array<ArrayBuffer>; value: value }>((resolve, reject) => {
       commands.set(id, { reject, resolve: resolve as (value: unknown) => void })
     })
     live().command(id, write(bytes), bytes.length)
@@ -385,7 +385,7 @@ export async function create(options: create.Options) {
   })
 
   return {
-    close: () => command<Closing[]>({ close: null }),
+    close: () => command<Payment.Closing[]>({ close: null }),
     fetch,
     forget: () => command<null>({ forget: null }),
     fundingUrl: () => command<string | null>({ funding_url: null }),
