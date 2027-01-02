@@ -3,10 +3,13 @@ import type { Annotation } from './Annotation'
 import type { Configuration } from './Configuration'
 import type { Mode } from './Mode'
 import type { PromptFile } from './PromptFile'
+import type { Provider } from './Provider'
 import type { JsonValue } from './serde_json/JsonValue'
 
 export type Command =
   | { sessions: Record<symbol, never> }
+  | { models: Record<symbol, never> }
+  | { admit: { request_id: string; recorded?: Provider; requested: Provider } }
   | { open: Configuration }
   | { close: { session: string } }
   | {
@@ -27,8 +30,10 @@ export type Command =
         images: Array<string>
         files: Array<PromptFile>
         into?: string
+        instruction_revision?: number
       }
     }
+  | { steered: { session: string; request_id: string; prompt: string } }
   | { move_queued: { session: string; request_id: string; into?: string } }
   | { replace: { session: string; request_id: string; edit_id: string; text: string } }
   | { cancel: { session: string; request_id: string; fields: { [key in string]: JsonValue } } }
@@ -69,3 +74,15 @@ export type Command =
   | { settle: { session: string } }
   | { interrupt_subagent: { session: string; agent_id: number } }
   | { close_subagent: { session: string; agent_id: number } }
+  | { side_question: { session: string; agent_id?: number; question: string } }
+  | { agents: { session: string; after_agent_id?: number; limit: number } }
+  | {
+      send_user_message: {
+        session: string
+        agent_id: number
+        message: string
+        priority?: 'deferred' | 'urgent'
+      }
+    }
+  | { set_budget: { session: string; agent_id: number; budget_usd?: number } }
+  | { import_events: { session: string; after: number; events: Array<unknown> } }
