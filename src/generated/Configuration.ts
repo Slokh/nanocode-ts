@@ -2,14 +2,17 @@
 import type { Auth } from './Auth'
 import type { ClaudeOptions } from './ClaudeOptions'
 import type { CodexOptions } from './CodexOptions'
+import type { Deadline } from './Deadline'
 import type { Environment } from './Environment'
 import type { Fork } from './Fork'
 import type { HandLink } from './HandLink'
+import type { Hedge } from './Hedge'
 import type { HostTool } from './HostTool'
 import type { McpServerConfig } from './McpServerConfig'
 import type { Mode } from './Mode'
 import type { Policy } from './Policy'
 import type { Provider } from './Provider'
+import type { SubagentSettings } from './SubagentSettings'
 import type { WorkspaceTools } from './WorkspaceTools'
 
 export type Configuration = {
@@ -26,6 +29,7 @@ export type Configuration = {
   auth: Auth
   max_tokens?: number
   subagents?: boolean
+  subagent: SubagentSettings
   workspace?: string
   workspace_tools: WorkspaceTools
   tools: Array<HostTool>
@@ -41,4 +45,6 @@ export type Configuration = {
   fork?: Fork
   claude: ClaudeOptions
   codex: CodexOptions
+  hedge?: Hedge
+  deadline?: Deadline
 }

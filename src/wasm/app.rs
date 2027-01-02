@@ -14,7 +14,7 @@ use nanocode_app_host::{
     approvals::BoxFuture,
     host::{AppCore, Host, Published},
     layers::SharedLayer,
-    providers::{Accounts, Kit, Service},
+    providers::{Accounts, Catalog, Service},
     records::{Recorded, Records},
     session::SharedSql,
     settings::{HostShell, McpServerConfig},
@@ -198,7 +198,7 @@ pub(crate) fn restore(saved: Saved) {
     CORE.set(saved);
 }
 
-fn kits() -> Vec<Arc<dyn Kit>> {
+fn catalogs() -> Vec<Arc<dyn Catalog>> {
     vec![
         #[cfg(not(nanocode_codex_only))]
         Arc::new(nanocode_app_host::claude::Claude::new()),
@@ -217,7 +217,7 @@ pub fn core() -> Arc<AppCore> {
     CORE.with_borrow_mut(|core| {
         let core = core.get_or_insert_with(|| {
             let host: Arc<dyn Host> = Arc::new(WorkerHost);
-            let core = AppCore::new(Arc::downgrade(&host), PathBuf::from("/"), kits());
+            let core = AppCore::cataloged(Arc::downgrade(&host), PathBuf::from("/"), catalogs());
             Core { _host: host, core }
         });
         Arc::clone(&core.core)
