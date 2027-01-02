@@ -4,7 +4,7 @@ The Rust side of this package now runs on the SDK's `nanocode-app-host` crate. S
 
 ## Wire types
 
-- The host wire types are generated from the SDK's Rust types into `src/generated/` with `types/`. Rebuild them with the generator after an SDK pin change.
+- The host wire types are generated from the SDK's Rust types into `src/generated/` with `types/`. Run `cargo run --manifest-path types/Cargo.toml` after an SDK pin change to rebuild them.
 
 ## Shell
 
@@ -17,7 +17,7 @@ The Rust side of this package now runs on the SDK's `nanocode-app-host` crate. S
 - `Account` (the Worker and Vercel wallets) and the browser `Payments` client pay through `nanocode_payments.wasm`. `mppx` is not a dependency any more.
 - Workers and browsers pass the module as the `payments` option of `cloudflare` `Wallets.create`, `Wallets.subclass`, `vercel` `Wallets.create`, `Account.create` or `Payments.create`. Node loads the packaged file.
 - `Payment.receipts` and `Payment.Channel` are removed. `Payment.Closing` is `{ reference, state: 'closed', url }` or `{ reason, state: 'failed', url }`.
-- Channels that `mppx` opened are not read by the new build. Close them with the earlier build before the update, or their deposits stay in escrow until the channel expires.
+- Channels that `mppx` opened are not read by the new build. Close them with the earlier build before the update, or their deposits stay in the channel until a later close.
 - A sponsor key that is a root key (no `account`) does not pay. The `rpc` option does not change the payments RPC, and a paid fetch ignores its `AbortSignal`.
 
 ## Saved sessions
