@@ -68,6 +68,7 @@ use nanocode::{
     host_session::{
         Environment, Policy,
         claude::{ClaudeOrchestration, RefusalFallback, ResultEffort},
+        codex::CodexOrchestration,
     },
     session_host::{
         Driven, ImportedTurn, LoggedEvent, Submission, TurnInbox, TurnRecord, TurnState,
@@ -79,9 +80,10 @@ use nanocode::{
     CodexHarness, Model, OpenAi,
     agent::ExecutionEnvironment,
     codex::{
-        CyberAccessProgram as SdkCyberAccessProgram, OpenAiAuth,
+        OpenAiAuth,
         transport::{ChatGateway, ResponsesGateway, ResponsesHistory, ResponsesTransport},
     },
+    host_session::codex::{CodexOptions as CodexSettings, CyberAccessProgram},
 };
 #[cfg(not(nanocode_gates_only))]
 use nanocode_code_mode::embedded::CodeModeHost;
@@ -133,26 +135,6 @@ struct Google {
 }
 
 #[cfg(feature = "codex")]
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CyberAccessProgram {
-    DaybreakBlue,
-    DaybreakRed,
-    Standard,
-}
-
-#[cfg(feature = "codex")]
-impl CyberAccessProgram {
-    const fn into_sdk(self) -> SdkCyberAccessProgram {
-        match self {
-            Self::DaybreakBlue => SdkCyberAccessProgram::DaybreakBlue,
-            Self::DaybreakRed => SdkCyberAccessProgram::DaybreakRed,
-            Self::Standard => SdkCyberAccessProgram::Standard,
-        }
-    }
-}
-
-#[cfg(feature = "codex")]
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CodexOptions {
@@ -193,15 +175,6 @@ impl CodexOptions {
 enum SubagentFacts {
     Resume,
     List,
-}
-
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CodexOrchestration {
-    #[default]
-    CodeMode,
-    Direct,
-    Jobs,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -1229,6 +1202,31 @@ fn antigravity_harness(
 const GEMINI_API_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 
 #[cfg(feature = "codex")]
+fn codex_settings(
+    config: &Configuration,
+    options: CodexOptions,
+    default_instructions: bool,
+) -> CodexSettings {
+    CodexSettings {
+        auto_compact_window_tokens: config.auto_compact_window_tokens,
+        codesign: config.codesign,
+        compact_instructions: options.compact_instructions && default_instructions,
+        cyber_access_program: options.cyber_access_program,
+        finish_check: config.finish_check,
+        gateway: None,
+        headless: config.headless,
+        lean_tool_arguments: options.lean_tool_arguments,
+        max_output_tokens: None,
+        orchestration: config.codex_orchestration,
+        per_session_prompt_cache_key: true,
+        persist_finish: config.persist_finish,
+        single_verification: options.single_verification,
+        tool_result_tokens: config.tool_result_tokens.map(std::num::NonZeroU64::get),
+        verification_requested: options.verification_requested,
+    }
+}
+
+#[cfg(feature = "codex")]
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is one session setting of the Codex harness"
@@ -1238,15 +1236,9 @@ fn codex_harness(
     hedging: Arc<Hedging>,
     model: Model,
     stream_tool_input: bool,
-    headless: bool,
-    codesign: bool,
-    auto_compact_window_tokens: Option<u64>,
     environment: Option<ExecutionEnvironment>,
-    orchestration: CodexOrchestration,
-    finish_check: bool,
-    persist_finish: bool,
-    tool_result_tokens: Option<std::num::NonZeroU64>,
-    options: CodexOptions,
+    settings: CodexSettings,
+    max_output_tokens: Option<std::num::NonZeroU64>,
     instructions: &dyn Fn(Option<&str>) -> String,
 ) -> Result<CodexHarness, Opening> {
     let is_anthropic = is_anthropic_model(model.as_str());
@@ -1340,45 +1332,13 @@ fn codex_harness(
         Some(budget) => openai.memory_budget(budget),
         None => openai,
     };
-    let openai = match auto_compact_window_tokens {
-        Some(window) => openai
-            .context_window_tokens(window)
-            .auto_compact_token_limit(window.saturating_mul(9) / 10),
-        None => openai,
-    };
-    let openai = match options.cyber_access_program {
-        Some(program) => openai.cyber_access_program(Some(program.into_sdk())),
-        None => openai,
-    };
-    let client = openai.build().map_err(configuration)?;
-    let harness = CodexHarness::new(client)
-        .headless(headless)
-        .codesign(codesign);
-    let harness = match orchestration {
-        CodexOrchestration::CodeMode | CodexOrchestration::Jobs => harness,
-        CodexOrchestration::Direct => harness.direct_tools_for(|_| true).direct_subagents(true),
-    };
-    let compact_instructions = options.compact_instructions && endpoint.instructions.is_none();
+    let client = openai.options(&settings).build().map_err(configuration)?;
+    let harness = CodexHarness::new(client).options(&settings);
     let harness = harness.configure(move |codex| {
-        let codex = codex
-            .per_session_prompt_cache_key()
-            .finish_check(finish_check)
-            .persist_finish(persist_finish)
-            .lean_custom_tool_arguments(options.lean_tool_arguments)
-            .verification_requested(options.verification_requested)
-            .single_verification(options.single_verification);
-        let codex = match options.max_output_tokens {
+        let codex = codex.options(&settings);
+        let codex = match max_output_tokens {
             Some(tokens) => codex.max_output_tokens(tokens.get()),
             None => codex,
-        };
-        let codex = match tool_result_tokens {
-            Some(tokens) => codex.custom_tool_output_tokens(tokens.get() as usize),
-            None => codex,
-        };
-        let codex = if compact_instructions {
-            codex.compact_instructions()
-        } else {
-            codex
         };
         Ok(match &environment {
             Some(environment) => codex.execution_environment(environment.clone()),
@@ -1792,20 +1752,16 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             let Some(default) = default else {
                 return Err(configuration(format!("{model} is not a Codex model")));
             };
+            let settings =
+                codex_settings(&config, codex_options, endpoint.instructions.is_none());
             let harness = codex_harness(
                 endpoint,
                 hedging,
                 default,
                 config.stream_tool_input,
-                config.headless,
-                config.codesign,
-                config.auto_compact_window_tokens,
                 codex_environment.as_ref().map(execution_environment),
-                config.codex_orchestration,
-                config.finish_check,
-                config.persist_finish,
-                config.tool_result_tokens,
-                codex_options,
+                settings,
+                codex_options.max_output_tokens,
                 &instructions,
             )?;
             Some(match deadline {
