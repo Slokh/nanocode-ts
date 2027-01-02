@@ -4,7 +4,7 @@
  * @module
  */
 import { DurableObject } from 'cloudflare:workers'
-import module from 'nanocode-ts/nanocode_plans.wasm'
+import type * as WasmModule from '../../internal/WasmModule.ts'
 import * as Plans from '../Plans.ts'
 import type * as Store from '../Store.ts'
 import * as Vault from '../Vault.ts'
@@ -17,6 +17,7 @@ export type Env = {
 
 /** Plans of the account this object is named after; its methods are the `Plans.Account` contract over RPC. */
 export class PlanVault<E extends Env = Env> extends DurableObject<E> implements Plans.Account {
+  protected module: WasmModule.Source | undefined = undefined
   private opened: Promise<Plans.Account> | undefined
   private signed = new Map<Plans.Provider, boolean>()
   private tableReady = false
@@ -71,7 +72,7 @@ export class PlanVault<E extends Env = Env> extends DurableObject<E> implements 
       }
       return Plans.account(Vault.sealed(store, await Vault.create(this.env.PLAN_SECRET)), {
         account: 'owner',
-        module,
+        module: this.module,
       })
     })().catch((error: unknown) => {
       this.opened = undefined
@@ -128,5 +129,13 @@ export class PlanVault<E extends Env = Env> extends DurableObject<E> implements 
 
   async rejected(provider: Plans.Provider, options: Plans.rejected.Options): Promise<void> {
     return (await this.plans()).rejected(provider, options)
+  }
+}
+
+export function vault<E extends Env = Env>(
+  module: WasmModule.Source,
+): new (ctx: DurableObjectState, env: E) => PlanVault<E> {
+  return class extends PlanVault<E> {
+    protected override module = module
   }
 }

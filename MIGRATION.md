@@ -22,7 +22,7 @@ The Rust side of this package now runs on the SDK's `nanocode-app-host` crate. S
 
 ## Plan sign-ins
 
-- `Plans.account` runs the SDK's sign-ins in `nanocode_plans.wasm`. Node loads the packaged file, the Cloudflare `PlanVault` imports it, and other hosts pass it as the `module` option.
+- `Plans.account` runs the SDK's sign-ins in `nanocode_plans.wasm`. Node loads the packaged file and other hosts pass it as the `module` option. A Cloudflare app that runs plans exports `Plans.vault(module)` (from `nanocode-ts/cloudflare`, with `import module from 'nanocode-ts/nanocode_plans.wasm'`) as its `PlanVault` class, so apps without plans bundle no plans module.
 - `Plans.Antigravity`, `Plans.ChatGpt` and `Plans.Claude` are removed. Status types are `Plans.AntigravityStatus`, `Plans.ClaudeStatus` and `Plans.CodexStatus`, with times in `expires_at_ms`.
 - Errors are `Plans.SignInRequiredError` and `Plans.PlanError`. Match on these names in place of the earlier per-provider errors.
 - ChatGPT sign-ins move to the `:chatgpt` record key and must sign in again. Claude and Antigravity records from the earlier build were not tested with the new build: sign in again if one fails.

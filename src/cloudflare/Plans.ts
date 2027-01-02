@@ -1,7 +1,7 @@
-import { Egress, PlanVault } from '../plans/cloudflare/index.ts'
+import { Egress, PlanVault, vault } from '../plans/cloudflare/index.ts'
 import { RelayContainer, relay } from '../plans/cloudflare/RelayContainer.ts'
 
-export { PlanVault, RelayContainer }
+export { PlanVault, RelayContainer, vault }
 
 export type Env = {
   PLAN_SECRET?: string
