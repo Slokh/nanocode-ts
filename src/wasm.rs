@@ -71,7 +71,7 @@ use nanocode::{
         codex::CodexOrchestration,
     },
     session_host::{
-        Driven, ImportedTurn, LoggedEvent, Submission, TurnInbox, TurnRecord, TurnState,
+        ImportedTurn, LoggedEvent, Submission, TurnInbox, TurnRecord, TurnState,
     },
     tool_contract::{Tool, ToolCollection},
 };
@@ -2566,9 +2566,20 @@ impl Session {
         if next.is_none() {
             self.executors.await_replacement(false);
         }
-        let driven = self.inbox().drive(next).await;
+        let driven = self.driven(next).await;
         self.activity.set(Activity::Idle);
-        Ok(match driven.map_err(text)? {
+        driven
+    }
+
+    #[cfg(feature = "app")]
+    async fn driven(&self, next: Option<&str>) -> Result<Value, String> {
+        self.shared.drive(next).await
+    }
+
+    #[cfg(not(feature = "app"))]
+    async fn driven(&self, next: Option<&str>) -> Result<Value, String> {
+        use nanocode::session_host::Driven;
+        Ok(match self.inbox().drive(next).await.map_err(text)? {
             Driven::Idle => json!({"idle": true}),
             Driven::Busy => json!({"waiting": true, "busy": true}),
             Driven::Finished(record) => json!({"finished": described(&record)?}),
@@ -2576,6 +2587,61 @@ impl Session {
             Driven::Waiting(request_id) => json!({"waiting": true, "request_id": request_id}),
             Driven::Interrupted(request_id) => json!({"retry": true, "request_id": request_id}),
         })
+    }
+
+    #[cfg(feature = "app")]
+    async fn settle(&self) -> Result<bool, String> {
+        self.shared.settle().await
+    }
+
+    #[cfg(not(feature = "app"))]
+    async fn settle(&self) -> Result<bool, String> {
+        self.inbox().settle().await.map_err(text)
+    }
+
+    #[cfg(feature = "app")]
+    async fn preconnect(&self) -> Result<Value, String> {
+        self.shared.preconnect().await
+    }
+
+    #[cfg(not(feature = "app"))]
+    async fn preconnect(&self) -> Result<Value, String> {
+        self.inbox().agent().preconnect().await.map_err(text)?;
+        Ok(Value::Null)
+    }
+
+    #[cfg(feature = "app")]
+    async fn steer(
+        &self,
+        request_id: &str,
+        prompt: String,
+        into: Option<&str>,
+        instruction_revision: Option<u64>,
+    ) -> Result<Value, String> {
+        self.shared
+            .steer(request_id, prompt, Vec::new(), Vec::new(), into, instruction_revision)
+            .await
+    }
+
+    #[cfg(not(feature = "app"))]
+    async fn steer(
+        &self,
+        request_id: &str,
+        prompt: String,
+        into: Option<&str>,
+        instruction_revision: Option<u64>,
+    ) -> Result<Value, String> {
+        let prompt = Prompt::from(prompt);
+        let prompt = match instruction_revision {
+            Some(revision) => prompt.with_instruction_revision(revision),
+            None => prompt,
+        };
+        let steered = self
+            .inbox()
+            .steer(into, request_id, prompt)
+            .await
+            .map_err(text)?;
+        Ok(Value::Bool(steered))
     }
 }
 
@@ -2603,6 +2669,12 @@ impl Session {
         Ok(json!({"snapshot": written}))
     }
 
+    #[cfg(feature = "app")]
+    async fn compacting(&self) -> Result<Value, String> {
+        self.shared.compact().await
+    }
+
+    #[cfg(not(feature = "app"))]
     async fn compacting(&self) -> Result<Value, String> {
         let admitted = !self.inbox().log().pending().await.map_err(text)?.is_empty();
         if admitted || !self.inbox().settle().await.map_err(text)? {
@@ -3601,7 +3673,7 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             None => Value::Null,
         })),
         Cold::Settle {} => pending_raw(async move {
-            let settled = ready()?.inbox().settle().await.map_err(text)?;
+            let settled = ready()?.settle().await?;
             raw(&settled)
         }),
         Cold::Compact {} => pending_value(async move { ready()?.compact().await }),
@@ -3609,10 +3681,7 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
         Cold::Models {} => ready_value(Ok(app::core().models())),
         #[cfg(not(feature = "app"))]
         Cold::Models {} => ready_value(Ok(models())),
-        Cold::Preconnect {} => pending_value(async move {
-            ready()?.inbox().agent().preconnect().await.map_err(text)?;
-            Ok(Value::Null)
-        }),
+        Cold::Preconnect {} => pending_value(async move { ready()?.preconnect().await }),
         Cold::Settings {
             thinking,
             service_tier,
@@ -3649,17 +3718,9 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             into,
             instruction_revision,
         } => pending_value(async move {
-            let prompt = Prompt::from(prompt);
-            let prompt = match instruction_revision {
-                Some(revision) => prompt.with_instruction_revision(revision),
-                None => prompt,
-            };
-            let steered = ready()?
-                .inbox()
-                .steer(into.as_deref(), &request_id, prompt)
+            ready()?
+                .steer(&request_id, prompt, into.as_deref(), instruction_revision)
                 .await
-                .map_err(text)?;
-            Ok(Value::Bool(steered))
         }),
         Cold::Steered { request_id, prompt } => pending_value(async move {
             let receipt = ready()?
