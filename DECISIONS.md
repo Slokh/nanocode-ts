@@ -605,3 +605,13 @@
 - Size, local build before wasm-opt: 0.93 MB raw, 0.38 MB gzip.
 - Verified on the Moderato test network with faucet money on a GitHub runner (`payments-testnet` branch of the Swift fork, run 53265859670 attempt 2): charges, a session, a reopened kept channel, two paid MCP tool calls and a channel close pass through `Payer`.
 - Not carried over: a sponsor key with no account (a root key), the custom `rpc` option for payments, and `AbortSignal` on paid fetches. `close` closes only sessions paid since the `Payer` started. Channels that `mppx` opened stay open until closed with the earlier build.
+
+## 2027-01-02: plan sign-ins run in the SDK's plans module
+
+- `nanocode_plans.wasm` (`src/plans_wasm.rs`, feature and profile `plans`) wraps `nanocode-app-plans`, the SDK crate that nanocode-swift uses for the same sign-ins. `Plans.account` sends each call to the module. The host keeps the records in its `Store` and performs each fetch.
+- `src/plans/Antigravity.ts`, `ChatGpt.ts` and `Claude.ts` (ports of the SDK's sign-ins) are deleted, with their tests and DST seam 5. The SDK's subscription clients and their simulator checks own that behavior.
+- `src/internal/Service.ts` and `src/service_wasm.rs` hold the loader and bridge that the payments and plans modules share. The import module name is `service`.
+- One module instance serves every account of one `Store`. Errors are `Plans.SignInRequiredError` when the account must sign in again, else `Plans.PlanError`.
+- Changed: status and sign-in times are `expires_at_ms`. Claude's status drops `organization_id`. Antigravity's status reports `project` and no email. The ChatGPT record key is `:chatgpt` (was `:codex`), so ChatGPT sign-ins start again. `Antigravity.Client` and the `ANTIGRAVITY_CLIENT_ID`/`ANTIGRAVITY_CLIENT_SECRET` variables are removed: the SDK carries the Antigravity CLI client.
+- Size, local build before wasm-opt: 0.55 MB raw, 0.22 MB gzip.
+- Verified: `npm run check:types`, `node --test test/plans/*.test.ts` (27 pass), the silent-failure tests (15 pass), and a local harness against the built module: Claude sign-in, injection, rejection and refresh, a second account in the same store, Antigravity sign-in start and sign-out. `cargo clippy -D warnings` is clean for the plans and payments features.

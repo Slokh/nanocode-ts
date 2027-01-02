@@ -1,67 +1,68 @@
-/**
- * The Antigravity, ChatGPT and Claude plans of one account: their sign-ins, and the credentials the egress injects.
- *
- * @module
- */
-import * as Antigravity from './Antigravity.ts'
-import * as ChatGpt from './ChatGpt.ts'
-import * as Claude from './Claude.ts'
+import * as Service from '../internal/Service.ts'
+import type * as WasmModule from '../internal/WasmModule.ts'
 import * as Http from './internal/Http.ts'
 import type * as Store from './Store.ts'
 
-/** Model provider whose plan a request uses: `antigravity`, `claude`, or `codex` for ChatGPT. */
 export type Provider = 'antigravity' | 'claude' | 'codex'
 
-/** Sign-in states of the plans. */
+export type AntigravityStatus =
+  | { state: 'exchange_uncertain' | 'expired' | 'signed_out' }
+  | { expires_at_ms: number; project: string; state: 'authenticated' }
+  | { expires_at_ms: number; state: 'pending' }
+
+export type ClaudeStatus =
+  | { state: 'account_on_hold' | 'exchange_uncertain' | 'expired' | 'signed_out' | 'validating' }
+  | { account_id: string; expires_at_ms: number; state: 'authenticated' }
+  | { expires_at_ms: number; state: 'pending' }
+
+export type CodexStatus =
+  | { state: 'expired' | 'signed_out' }
+  | { account_id: string; expires_at_ms: number | null; state: 'authenticated' }
+  | {
+      expires_at_ms: number
+      poll_after_ms: number
+      state: 'pending'
+      user_code: string
+      verification_url: string
+    }
+
 export type Status = {
-  antigravity: Antigravity.Status
-  claude: Claude.Status
-  codex: ChatGpt.Status
+  antigravity: AntigravityStatus
+  claude: ClaudeStatus
+  codex: CodexStatus
 }
 
-/** Started sign-in: Antigravity's or Claude's page to open, or ChatGPT's code to enter at its page. */
 export type SignIn =
-  | { provider: 'antigravity'; authorization_url: string; expires_at: number }
-  | { provider: 'claude'; authorization_url: string; expires_at: number }
-  | { provider: 'codex'; status: ChatGpt.Status }
+  | { authorization_url: string; expires_at_ms: number; provider: 'antigravity' }
+  | { authorization_url: string; expires_at_ms: number; provider: 'claude' }
+  | { provider: 'codex'; status: CodexStatus }
 
-/** Credential headers of one request, and the generation that a rejection names. */
 export type Injection = {
-  headers: Record<string, string>
-  generation: string
   expires_at?: number | undefined
+  generation: string
+  headers: Record<string, string>
   project?: string | undefined
 }
 
-/** Plans of one account. A Durable Object stub that forwards these methods serves the same contract. */
 export type Account = {
-  /** Returns the sign-in states of both plans, polling a pending ChatGPT sign-in. */
-  status(): Promise<Status>
-  /** Returns whether the plan of `provider` is signed in. */
-  signedIn(provider: Provider): Promise<boolean>
-  /** Starts a sign-in. */
-  signIn(options: signIn.Options): Promise<SignIn>
-  /** Finishes a Claude or Antigravity sign-in with the pasted code or callback URL. */
-  complete(options: complete.Options): Promise<Antigravity.Status | Claude.Status>
-  /** Forgets a plan's sign-in. */
-  signOut(options: signOut.Options): Promise<void>
-  /** Returns the credential headers of a request to `provider`. */
+  complete(options: complete.Options): Promise<AntigravityStatus | ClaudeStatus>
   inject(provider: Provider): Promise<Injection>
-  /** Reports that `provider` rejected the credential of `generation`, so the next `inject` refreshes it. */
   rejected(provider: Provider, options: rejected.Options): Promise<void>
+  signedIn(provider: Provider): Promise<boolean>
+  signIn(options: signIn.Options): Promise<SignIn>
+  signOut(options: signOut.Options): Promise<void>
+  status(): Promise<Status>
 }
 
 export declare namespace signIn {
   type Options = {
     provider: Provider
-    /** Claude callback URL of a host that receives the redirect itself. */
     redirect?: string | undefined
   }
 }
 
 export declare namespace complete {
   type Options = {
-    /** The `code#state` the Claude page shows, or the full callback URL. */
     code: string
     provider?: 'antigravity' | 'claude' | undefined
   }
@@ -75,12 +76,56 @@ export declare namespace rejected {
   type Options = { generation: string }
 }
 
-/** Error of an account name that is empty, too long or holds control characters. */
 export class InvalidAccountError extends Error {
   override name = 'Plans.InvalidAccountError'
 }
 
-/** Returns the plans of `options.account` in `store`, under the keys `<prefix><account>:antigravity`, `:claude` and `:codex`. */
+export class PlanError extends Error {
+  override name = 'Plans.PlanError'
+}
+
+export class SignInRequiredError extends Error {
+  override name = 'Plans.SignInRequiredError'
+}
+
+export const packaged = Service.packaged('nanocode_plans.wasm')
+
+const services = new WeakMap<Store.Store, Promise<Service.Service>>()
+
+function service(store: Store.Store, options: account.Options) {
+  const cached = services.get(store)
+  if (cached) return cached
+  const opened = (async () => {
+    const created = await Service.create({
+      error: (message, code) =>
+        code === 'sign_in_required' ? new SignInRequiredError(message) : new PlanError(message),
+      fetch: options.fetch,
+      module: options.module ?? packaged,
+      name: 'plans',
+      operations: {
+        async compare_and_swap(request) {
+          const revision = await store.compareAndSwap(String(request.key), {
+            payload: String(request.payload),
+            revision: Number(request.revision),
+          })
+          return [{ revision: revision ?? null }]
+        },
+        async load(request) {
+          const record = await store.load(String(request.key))
+          return [{ payload: record.payload ?? null, revision: record.revision }]
+        },
+      },
+    })
+    await created.command({
+      configure: { claude: options.config ?? null, issuer: options.issuer ?? null },
+    })
+    return created
+  })()
+  services.set(store, opened)
+  opened.catch(() => services.delete(store))
+  return opened
+}
+
 export function account(store: Store.Store, options: account.Options): Account {
   const name = options.account
   if (!name || name.length > 256 || Http.hasControlChar(name))
@@ -89,106 +134,70 @@ export function account(store: Store.Store, options: account.Options): Account {
     )
 
   const prefix = (options.prefix ?? 'plans:') + name
-  const antigravity = Antigravity.create(store, {
-    key: prefix + ':antigravity',
-    ...(options.antigravity ? { client: options.antigravity } : {}),
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-  })
-  const chatgpt = ChatGpt.create(store, {
-    key: prefix + ':codex',
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    ...(options.issuer ? { issuer: options.issuer } : {}),
-  })
-  const claude = Claude.create(store, {
-    key: prefix + ':claude',
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    ...(options.config ? { config: options.config } : {}),
-  })
+
+  const command = async <value>(kind: string, fields: Record<string, unknown>) =>
+    (await service(store, options)).command<value>({ [kind]: { ...fields, account: prefix } })
+
+  const state = <status>(provider: Provider) => command<status>('status', { provider })
 
   return {
-    async status() {
-      const [antigravityStatus, claudeStatus, codexStatus] = await Promise.all([
-        antigravity.status(),
-        claude.status(),
-        chatgpt.status(),
-      ])
-      return { antigravity: antigravityStatus, claude: claudeStatus, codex: codexStatus }
-    },
-    async signedIn(provider) {
-      const plan =
-        provider === 'antigravity' ? antigravity : provider === 'claude' ? claude : chatgpt
-      return (await plan.status()).state === 'authenticated'
-    },
-    async signIn(signInOptions) {
-      if (signInOptions.provider === 'antigravity')
-        return { provider: 'antigravity', ...(await antigravity.start()) }
-      if (signInOptions.provider === 'codex')
-        return { provider: 'codex', status: await chatgpt.start() }
-      const login = await claude.start({ redirect: signInOptions.redirect })
-      return { provider: 'claude', ...login }
-    },
     complete(completeOptions) {
-      return completeOptions.provider === 'antigravity'
-        ? antigravity.complete(completeOptions.code)
-        : claude.complete(completeOptions.code)
+      return command('complete', {
+        code: completeOptions.code,
+        provider: completeOptions.provider ?? 'claude',
+      })
     },
-    signOut(signOutOptions) {
-      if (signOutOptions.provider === 'antigravity') return antigravity.signOut()
-      return signOutOptions.provider === 'claude' ? claude.signOut() : chatgpt.signOut()
-    },
-    async inject(provider) {
-      if (provider === 'antigravity') {
-        const credential = await antigravity.credential()
-        return {
-          headers: {
-            authorization: `Bearer ${credential.access_token}`,
-            'user-agent': Antigravity.userAgent,
-          },
-          generation: String(credential.generation),
-          expires_at: credential.expires_at,
-          project: credential.project,
-        }
-      }
-      if (provider === 'claude') {
-        const authorization = await claude.authorization()
-        return {
-          headers: authorization.headers,
-          generation: String(authorization.generation),
-          expires_at: authorization.expires_at,
-        }
-      }
-      const credential = await chatgpt.credential()
-      const headers: Record<string, string> = {
-        authorization: `Bearer ${credential.access_token}`,
-        'chatgpt-account-id': credential.account_id,
-        ...(credential.fedramp ? { 'x-openai-fedramp': 'true' } : {}),
-      }
-      return {
-        headers,
-        generation: String(credential.generation),
-        ...(typeof credential.expires_at === 'number' ? { expires_at: credential.expires_at } : {}),
-      }
+    inject(provider) {
+      return command('inject', { provider })
     },
     async rejected(provider, rejectedOptions) {
-      if (provider === 'antigravity') return antigravity.reject(Number(rejectedOptions.generation))
-      if (provider === 'claude') return claude.reject(rejectedOptions.generation)
-      await chatgpt.recover(Number(rejectedOptions.generation))
+      await command('rejected', { generation: rejectedOptions.generation, provider })
+    },
+    async signedIn(provider) {
+      return (await state<{ state: string }>(provider)).state === 'authenticated'
+    },
+    async signIn(signInOptions) {
+      const started = await command<Record<string, unknown>>('sign_in', {
+        provider: signInOptions.provider,
+        redirect: signInOptions.redirect ?? null,
+      })
+      if (signInOptions.provider === 'codex')
+        return { provider: 'codex', status: started as CodexStatus }
+      return { ...started, provider: signInOptions.provider } as SignIn
+    },
+    async signOut(signOutOptions) {
+      await command('sign_out', { provider: signOutOptions.provider })
+    },
+    async status() {
+      const [antigravity, claude, codex] = await Promise.all([
+        state<AntigravityStatus>('antigravity'),
+        state<ClaudeStatus>('claude'),
+        state<CodexStatus>('codex'),
+      ])
+      return { antigravity, claude, codex }
     },
   }
 }
 
 export declare namespace account {
   type Options = {
-    /** Name of the account, such as a signed-in user's ID. */
     account: string
-    antigravity?: Antigravity.Client | undefined
-    /** Key prefix of the account's records. Defaults to `plans:`. */
-    prefix?: string | undefined
-    /** `fetch` of the OAuth requests. */
-    fetch?: Http.Fetch | undefined
-    /** Claude OAuth configuration. Defaults to `Claude.config`. */
-    config?: Claude.Config | undefined
-    /** ChatGPT OAuth issuer, for tests. */
+    config?: ClaudeConfig | undefined
+    fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined
     issuer?: string | undefined
+    module?: WasmModule.Source | undefined
+    prefix?: string | undefined
   }
+}
+
+export type ClaudeConfig = {
+  allow_loopback_http: boolean
+  authorize_url: string
+  client_id: string
+  login_ttl_millis: number
+  manual_redirect_uri: string
+  profile_url: string
+  refresh_margin_millis: number
+  scopes: readonly string[]
+  token_url: string
 }

@@ -36,7 +36,7 @@ export async function handle(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const name = error instanceof Error ? error.name : ''
-      const status = /LoginRequired|NotAuthenticated|AccountOnHold/.test(name)
+      const status = /LoginRequired|NotAuthenticated|AccountOnHold|SignInRequired/.test(name)
         ? 409
         : /Invalid/.test(name)
           ? 400

@@ -2,6 +2,19 @@
 mod board_wasm;
 #[cfg(all(target_family = "wasm", feature = "payments", not(feature = "agents")))]
 mod payments_wasm;
+#[cfg(all(
+    target_family = "wasm",
+    feature = "plans",
+    not(feature = "payments"),
+    not(feature = "agents")
+))]
+mod plans_wasm;
+#[cfg(all(
+    target_family = "wasm",
+    any(feature = "payments", feature = "plans"),
+    not(feature = "agents")
+))]
+mod service_wasm;
 #[cfg(all(target_family = "wasm", feature = "agents"))]
 mod resume;
 #[cfg(all(

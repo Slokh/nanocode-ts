@@ -215,6 +215,15 @@ let previousPayments;
 try { previousPayments = readFileSync("dist/nanocode_payments.wasm"); } catch (error) { if (error.code !== "ENOENT") throw error; }
 if (!previousPayments?.equals(paymentsBytes)) writeFileSync("dist/nanocode_payments.wasm", paymentsBytes);
 
+const plans = spawnSync("cargo", [...toolchainArgs, "rustc", "--locked", "--offline", "--lib", "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown", "--profile", "plans", "--no-default-features", "--features", "plans", "--target-dir", "target/plans", ...buildStdArgs], { stdio: "inherit", env: { ...process.env, RUSTFLAGS: rustflags() } });
+if (plans.error) throw plans.error;
+if (plans.status !== 0) process.exit(plans.status ?? 1);
+optimize("target/plans/wasm32-unknown-unknown/plans/nanocode_wasm.wasm", "target/plans/wasm32-unknown-unknown/plans/nanocode_plans.opt.wasm", convergeFlags);
+const plansBytes = readFileSync("target/plans/wasm32-unknown-unknown/plans/nanocode_plans.opt.wasm");
+let previousPlans;
+try { previousPlans = readFileSync("dist/nanocode_plans.wasm"); } catch (error) { if (error.code !== "ENOENT") throw error; }
+if (!previousPlans?.equals(plansBytes)) writeFileSync("dist/nanocode_plans.wasm", plansBytes);
+
 const resume = spawnSync("cargo", [...toolchainArgs, "rustc", "--locked", "--offline", "--lib", "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown", "--profile", "resume", "--no-default-features", "--features", "resume-only", "--target-dir", "target/resume", ...buildStdArgs], { stdio: "inherit", env: { ...process.env, RUSTFLAGS: rustflags("--cfg nanocode_gates_only", "-C link-arg=-zstack-size=262144") } });
 if (resume.error) throw resume.error;
 if (resume.status !== 0) process.exit(resume.status ?? 1);

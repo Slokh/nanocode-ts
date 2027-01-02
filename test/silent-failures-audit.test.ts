@@ -5,11 +5,8 @@ import { Bash, Node } from '../src/bash/index.ts'
 import * as CloudflareGateway from '../src/cloudflare/Gateway.ts'
 import * as Files from '../src/internal/Files.ts'
 import * as CloudflareMachinesEgress from '../src/machines/cloudflare/Egress.ts'
-import * as Antigravity from '../src/plans/Antigravity.ts'
-import * as ChatGpt from '../src/plans/ChatGpt.ts'
-import * as Claude from '../src/plans/Claude.ts'
 import * as CoreEgress from '../src/plans/Egress.ts'
-import type * as Plans from '../src/plans/Plans.ts'
+import * as Plans from '../src/plans/Plans.ts'
 import * as VercelPlanEgress from '../src/plans/vercel/Egress.ts'
 import * as VercelApp from '../src/vercel/App.ts'
 import * as VercelGateway from '../src/vercel/Gateway.ts'
@@ -433,13 +430,7 @@ describe('NC-TS-02: Cloudflare machines Egress forwards x-codex-exclude headers'
 
 describe('NC-TS-03: Vercel plan Egress maps real plan auth errors to HTTP 401', () => {
   test('all plan auth errors return 401 authentication_error and DestinationError returns 403', async () => {
-    const authErrors: Error[] = [
-      new Claude.LoginRequiredError('claude'),
-      new Claude.AccountOnHoldError('claude'),
-      new ChatGpt.NotAuthenticatedError('codex'),
-      new ChatGpt.LoginRequiredError('codex'),
-      new Antigravity.LoginRequiredError('antigravity'),
-    ]
+    const authErrors: Error[] = [new Plans.SignInRequiredError('claude')]
     for (const err of authErrors) {
       const fakeAccount = {
         async signedIn() {

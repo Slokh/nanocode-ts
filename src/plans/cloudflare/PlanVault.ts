@@ -4,6 +4,7 @@
  * @module
  */
 import { DurableObject } from 'cloudflare:workers'
+import module from 'nanocode-ts/nanocode_plans.wasm'
 import * as Plans from '../Plans.ts'
 import type * as Store from '../Store.ts'
 import * as Vault from '../Vault.ts'
@@ -12,8 +13,6 @@ import * as Vault from '../Vault.ts'
 export type Env = {
   /** Secret of at least 32 characters that seals stored credentials. */
   PLAN_SECRET: string
-  ANTIGRAVITY_CLIENT_ID?: string | undefined
-  ANTIGRAVITY_CLIENT_SECRET?: string | undefined
 }
 
 /** Plans of the account this object is named after; its methods are the `Plans.Account` contract over RPC. */
@@ -67,14 +66,12 @@ export class PlanVault<E extends Env = Env> extends DurableObject<E> implements 
           })
         },
       }
-      const id = this.env.ANTIGRAVITY_CLIENT_ID
-      const secret = this.env.ANTIGRAVITY_CLIENT_SECRET
       if (typeof this.env.PLAN_SECRET !== 'string' || this.env.PLAN_SECRET.length < 32) {
         throw new Error('PlanVault requires env.PLAN_SECRET of at least 32 characters')
       }
       return Plans.account(Vault.sealed(store, await Vault.create(this.env.PLAN_SECRET)), {
         account: 'owner',
-        ...(id && secret ? { antigravity: { client_id: id, client_secret: secret } } : {}),
+        module,
       })
     })().catch((error: unknown) => {
       this.opened = undefined

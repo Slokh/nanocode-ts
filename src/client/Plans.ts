@@ -1,22 +1,15 @@
-import type { Antigravity, ChatGpt, Claude } from '../plans/index.ts'
+import type { Plans } from '../plans/index.ts'
 
-export type Provider = 'antigravity' | 'claude' | 'codex'
+export type Provider = Plans.Provider
 
-export type Status = {
-  antigravity: Antigravity.Status
-  claude: Claude.Status
-  codex: ChatGpt.Status
-}
+export type Status = Plans.Status
 
-export type SignIn =
-  | { provider: 'antigravity'; authorization_url: string; expires_at: number }
-  | { provider: 'claude'; authorization_url: string; expires_at: number }
-  | { provider: 'codex'; status: ChatGpt.Status }
+export type SignIn = Plans.SignIn
 
 export type Client = {
   status(): Promise<Status>
   signIn(provider: Provider): Promise<SignIn>
-  complete(code: string): Promise<Claude.Status>
+  complete(code: string): Promise<Plans.ClaudeStatus>
   signOut(provider: Provider): Promise<void>
 }
 
@@ -44,7 +37,7 @@ export function create(options: create.Options): Client {
       (await send('/claude/complete', {
         method: 'POST',
         body: JSON.stringify({ code }),
-      })) as Claude.Status,
+      })) as Plans.ClaudeStatus,
     signOut: async (provider) => {
       await send(`/${provider}`, { method: 'DELETE' })
     },

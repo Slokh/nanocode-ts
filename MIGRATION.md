@@ -20,6 +20,14 @@ The Rust side of this package now runs on the SDK's `nanocode-app-host` crate. S
 - Channels that `mppx` opened are not read by the new build. Close them with the earlier build before the update, or their deposits stay in the channel until a later close.
 - A sponsor key that is a root key (no `account`) does not pay. The `rpc` option does not change the payments RPC, and a paid fetch ignores its `AbortSignal`.
 
+## Plan sign-ins
+
+- `Plans.account` runs the SDK's sign-ins in `nanocode_plans.wasm`. Node loads the packaged file, the Cloudflare `PlanVault` imports it, and other hosts pass it as the `module` option.
+- `Plans.Antigravity`, `Plans.ChatGpt` and `Plans.Claude` are removed. Status types are `Plans.AntigravityStatus`, `Plans.ClaudeStatus` and `Plans.CodexStatus`, with times in `expires_at_ms`.
+- Errors are `Plans.SignInRequiredError` and `Plans.PlanError`. Match on these names in place of the earlier per-provider errors.
+- ChatGPT sign-ins move to the `:chatgpt` record key and must sign in again. Claude and Antigravity records from the earlier build do not open: sign in again.
+- The Antigravity client option and its environment variables are removed.
+
 ## Saved sessions
 
 Saved sessions do not have to open after this change. Start from empty storage when an older object fails to open.

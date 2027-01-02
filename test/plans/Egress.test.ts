@@ -300,12 +300,11 @@ test('Plans.inject never puts raw Bearer tokens in generation and populates expi
   ).searchParams.get('state')!
   await acct.complete({ provider: 'claude', code: `code-1#${state}` })
   const injection = await acct.inject('claude')
-  assert.equal(injection.generation, '0')
   assert.ok(!injection.generation.includes('secret-access-'))
   assert.equal(typeof injection.expires_at, 'number')
   await acct.rejected('claude', { generation: injection.generation })
   const refreshed = await acct.inject('claude')
-  assert.equal(refreshed.generation, '1')
+  assert.notEqual(refreshed.generation, injection.generation)
   assert.equal(refreshed.headers.authorization, 'Bearer secret-access-2')
 })
 

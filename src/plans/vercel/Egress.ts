@@ -4,26 +4,14 @@
  *
  * @module
  */
-import * as Antigravity from '../Antigravity.ts'
-import * as ChatGpt from '../ChatGpt.ts'
-import * as Claude from '../Claude.ts'
 import * as Core from '../Egress.ts'
 import * as Plans from '../Plans.ts'
 import * as Routes from '../Routes.ts'
 import type * as Store from '../Store.ts'
 import * as Vault from '../Vault.ts'
+import type * as WasmModule from '../../internal/WasmModule.ts'
 
-const authErrorNames = new Set([
-  'Antigravity.ExchangeUncertainError',
-  'Antigravity.LoginRequiredError',
-  'ChatGpt.LoginRequiredError',
-  'ChatGpt.NotAuthenticatedError',
-  'Claude.AccountOnHoldError',
-  'Claude.ExchangeUncertainError',
-  'Claude.LoginRequiredError',
-  'NotSignedInError',
-  'RefreshError',
-])
+const authErrorNames = new Set(['NotSignedInError', 'Plans.SignInRequiredError', 'RefreshError'])
 
 /** WebSocket of a plan's Codex session, in the shape nanocode-ts sockets take. */
 export type MessageSocket = {
@@ -70,10 +58,6 @@ export function plans(options: plans.Options): (account: string) => Plans.Accoun
       return Vault.sealed(options.store, await vault).compareAndSwap(key, swap)
     },
   }
-  const id = options.antigravity?.client_id ?? process.env.ANTIGRAVITY_CLIENT_ID
-  const clientSecret = options.antigravity?.client_secret ?? process.env.ANTIGRAVITY_CLIENT_SECRET
-  const antigravity =
-    id && clientSecret ? { client_id: id, client_secret: clientSecret } : undefined
   const accounts = new Map<string, Plans.Account>()
   return (account) => {
     const cached = accounts.get(account)
@@ -82,7 +66,10 @@ export function plans(options: plans.Options): (account: string) => Plans.Accoun
       const oldest = accounts.keys().next().value
       if (oldest !== undefined) accounts.delete(oldest)
     }
-    const created = Plans.account(store, { account, ...(antigravity ? { antigravity } : {}) })
+    const created = Plans.account(store, {
+      account,
+      ...(options.module ? { module: options.module } : {}),
+    })
     accounts.set(account, created)
     return created
   }
@@ -94,7 +81,7 @@ export declare namespace plans {
     store: Store.Store
     /** Secret of at least 32 characters that seals stored credentials. Defaults to `PLAN_SECRET`. */
     secret?: string | undefined
-    antigravity?: Antigravity.Client | undefined
+    module?: WasmModule.Source | undefined
   }
 }
 
@@ -123,14 +110,7 @@ export function subscription(
             name === 'Egress.DestinationError' ||
             name === 'DestinationError'
           const unauthorized =
-            error instanceof Antigravity.ExchangeUncertainError ||
-            error instanceof Antigravity.LoginRequiredError ||
-            error instanceof ChatGpt.LoginRequiredError ||
-            error instanceof ChatGpt.NotAuthenticatedError ||
-            error instanceof Claude.AccountOnHoldError ||
-            error instanceof Claude.ExchangeUncertainError ||
-            error instanceof Claude.LoginRequiredError ||
-            authErrorNames.has(name)
+            error instanceof Plans.SignInRequiredError || authErrorNames.has(name)
           const status = forbidden ? 403 : unauthorized ? 401 : 502
           const type =
             status === 401

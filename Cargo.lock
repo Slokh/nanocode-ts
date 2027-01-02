@@ -379,6 +379,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanocode-app-plans"
+version = "1.0.0"
+dependencies = [
+ "nanocode-backend-antigravity-client",
+ "nanocode-backend-claude-client",
+ "nanocode-backend-codex-client",
+ "nanocode-digest",
+ "nanocode-http",
+ "nanocode-platform",
+ "nanocode-sync",
+ "nanocode-sys",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nanocode-audio"
 version = "1.0.0"
 dependencies = [
@@ -1384,6 +1400,7 @@ dependencies = [
  "nanocode-app-host",
  "nanocode-app-payments",
  "nanocode-app-pi",
+ "nanocode-app-plans",
  "nanocode-board",
  "nanocode-code-mode",
  "nanocode-durability-core",
