@@ -110,9 +110,9 @@ export async function runSeam8(seed: number): Promise<SeamResult> {
     'codex_harness in src/wasm.rs must enable .per_session_prompt_cache_key() to avoid cross-session prefix cache collisions',
   )
   assert.ok(
-    wasmSrc.includes('environment = environment.git_status(status.as_str())') &&
+    wasmSrc.includes('environment.as_ref().map(ClaudeEnvironment::from_host)') &&
       contractsSrc.includes('git_status?: string'),
-    'AgentEnvironment/HandEnvironment git_status must propagate into ClaudeEnvironment in src/wasm.rs',
+    'AgentEnvironment/HandEnvironment git_status must reach ClaudeEnvironment through ClaudeEnvironment::from_host in src/wasm.rs',
   )
   const gatewaySrc = Fs.readFileSync(Path.join(repoRoot, 'src', 'cloudflare', 'Gateway.ts'), 'utf8')
   assert.ok(

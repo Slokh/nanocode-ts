@@ -1,4 +1,4 @@
-import { CommandError, type CommandContext, type CommandHandler } from '../Shell.ts'
+import { CommandError, type CommandContext, type CommandHandler } from '../Context.ts'
 
 type Node = string | { bytes: Uint8Array } | Node[]
 

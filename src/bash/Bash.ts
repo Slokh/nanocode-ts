@@ -12,9 +12,9 @@ import type * as VirtualNet from './VirtualNet.ts'
 import type * as Wasm from './Wasm.ts'
 import { decode, display, encode, mkdirs, parentOf, useCodec, type Codec } from './internal/Fs.ts'
 import * as Psh from './internal/Psh.ts'
-import * as Shell from './internal/Shell.ts'
+import * as Shell from './internal/Context.ts'
 
-export type { Limits } from './internal/Shell.ts'
+export type { Limits } from './internal/Context.ts'
 export type { Codec } from './internal/Fs.ts'
 
 export type Bash = {
@@ -146,119 +146,23 @@ function lazyHandler(load: () => Promise<Command.Handler>): Command.Handler {
   }
 }
 
-const fileCommandNames = [
-  'basename',
-  'cat',
-  'chgrp',
-  'chmod',
-  'chown',
-  'cp',
-  'dirname',
-  'du',
-  'find',
-  'ls',
-  'mkdir',
-  'mktemp',
-  'mv',
-  'readlink',
-  'realpath',
-  'rm',
-  'rmdir',
-  'stat',
-  'tee',
-  'touch',
-] as const
-
-const textCommandNames = [
-  'base64',
-  'cksum',
-  'clear',
-  'column',
-  'comm',
-  'cut',
-  'date',
-  'echo',
-  'egrep',
-  'expr',
-  'fgrep',
-  'fold',
-  'grep',
-  'head',
-  'hostname',
-  'nl',
-  'nproc',
-  'paste',
-  'printf',
-  'rev',
-  'seq',
-  'sha1sum',
-  'sha256sum',
-  'sha512sum',
-  'sleep',
-  'sort',
-  'tac',
-  'tail',
-  'tr',
-  'uname',
-  'uniq',
-  'wc',
-  'whoami',
-  'xargs',
-] as const
-
-const extraCommandNames = [
+const programNames = [
   'bc',
-  'cmp',
+  'chgrp',
+  'chown',
+  'clear',
   'csplit',
-  'env',
-  'envsubst',
-  'expand',
-  'file',
-  'fmt',
-  'gunzip',
-  'gzip',
-  'hexdump',
-  'iconv',
-  'id',
-  'install',
-  'join',
-  'kill',
-  'ln',
-  'make',
-  'md5sum',
-  'numfmt',
-  'od',
-  'rg',
-  'shuf',
-  'split',
-  'strings',
-  'tar',
-  'time',
-  'timeout',
-  'tree',
-  'truncate',
-  'unexpand',
-  'which',
-  'xxd',
-  'yes',
-  'yq',
-  'zcat',
-] as const
-
-const systemCommandNames = [
-  'base32',
-  'dd',
   'df',
-  'factor',
+  'file',
   'free',
+  'iconv',
   'less',
+  'make',
   'more',
   'nohup',
-  'printenv',
   'ps',
   'runuser',
-  'sponge',
-  'uuidgen',
+  'yq',
 ] as const
 
 const gitCommandNames = ['gh', 'git'] as const
@@ -287,25 +191,10 @@ const ccCommandNames = [
   'wasm-ld',
 ] as const
 
-const lazyAwk = lazyHandler(async () => (await import('./internal/commands/awk.ts')).awk)
-
 const builtinCommands: Record<string, Command.Handler> = {
   ...lazyGroup(
-    fileCommandNames,
-    async () => (await import('./internal/commands/files.ts')).fileCommands,
-  ),
-  ...lazyGroup(
-    textCommandNames,
-    async () => (await import('./internal/commands/text.ts')).textCommands,
-  ),
-  ...lazyGroup(['diff'], async () => (await import('./internal/commands/diff.ts')).diffCommands),
-  ...lazyGroup(
-    extraCommandNames,
-    async () => (await import('./internal/commands/extra.ts')).extraCommands,
-  ),
-  ...lazyGroup(
-    systemCommandNames,
-    async () => (await import('./internal/commands/system.ts')).systemCommands,
+    programNames,
+    async () => (await import('./internal/commands/programs.ts')).programs,
   ),
   ...lazyGroup(gitCommandNames, async () =>
     (await import('./internal/commands/git.ts')).gitCommands(),
@@ -322,22 +211,12 @@ const builtinCommands: Record<string, Command.Handler> = {
   ...lazyGroup(ccCommandNames, async () =>
     (await import('./internal/commands/cc.ts')).ccCommands(),
   ),
-  sed: lazyHandler(async () => (await import('./internal/commands/sed.ts')).sed),
-  awk: lazyAwk,
-  mawk: lazyAwk,
-  nawk: lazyAwk,
-  jq: lazyHandler(async () => (await import('./internal/commands/jq.ts')).jq),
   ...lazyGroup(['curl', 'wget'], async () => {
     const mod = await import('./internal/commands/curl.ts')
     return { curl: mod.curl, wget: mod.wget }
   }),
   ffmpeg: lazyHandler(async () => (await import('./internal/commands/ffmpeg.ts')).ffmpeg),
   openssl: lazyHandler(async () => (await import('./internal/commands/openssl.ts')).openssl),
-  patch: lazyHandler(async () => (await import('./internal/commands/patch.ts')).patch),
-  ...lazyGroup(['unzip', 'zip'], async () => {
-    const mod = await import('./internal/commands/zip.ts')
-    return { unzip: mod.unzip, zip: mod.zip }
-  }),
   wat2wasm: lazyHandler(async () => (await import('./internal/commands/wat.ts')).wat),
 }
 
@@ -354,6 +233,7 @@ export async function create(options: create.Options = {}): Promise<Bash> {
   const fs = options.fs ?? MemoryFileSystem.create({ files: options.files })
   const cwd = FileSystem.resolvePath('/', options.cwd ?? '/home/user')
   const machine = options.machine && new Set(options.machine.commands)
+  const psh = options.psh ?? Psh.packaged
   const rawFetch = options.fetch
   const baseFetch: typeof fetch | undefined = rawFetch
     ? (input, init) =>
@@ -401,14 +281,10 @@ export async function create(options: create.Options = {}): Promise<Bash> {
         ? lazyGroup(pythonCommandNames, async () =>
             (await import('./internal/commands/python.ts')).pythonCommands(
               options.python,
-              options.psh,
+              psh,
               options.python!.subprocess
                 ? { has: () => true, run: options.python!.subprocess }
-                : {
-                    has: (name): boolean =>
-                      commands.has(name) || Object.hasOwn(Shell.BUILTINS, name),
-                    run: (request) => spawned(request),
-                  },
+                : { has: () => true, run: (request) => spawned(request) },
               Psh,
             ),
           )
@@ -425,32 +301,6 @@ export async function create(options: create.Options = {}): Promise<Bash> {
     for (const name of ['python', 'python3', 'pip', 'pip3', 'uv', 'uvx', 'pytest'])
       if (!options.commands?.[name]) commands.delete(name)
   let calls = 0
-  const shellDefaults: [string, string[]][] = Object.entries({
-    BASH: '/bin/bash',
-    BASH_VERSION: '5.2.21(1)-release',
-    BASH_EXECUTION_STRING: '',
-    OPTERR: '1',
-    PS4: '+ ',
-    IFS: ' \t\n',
-    OPTIND: '1',
-    OSTYPE: 'linux-gnu',
-    ...(machine
-      ? {}
-      : {
-          HOSTNAME: 'localhost',
-          HOSTTYPE: 'x86_64',
-          MACHTYPE: 'x86_64-pc-linux-gnu',
-          BASH_LOADABLES_PATH:
-            '/usr/local/lib/bash:/usr/lib/bash:/opt/local/lib/bash:/usr/pkg/lib/bash:/opt/pkg/lib/bash:.',
-          SHLVL: '1',
-          PPID: '1',
-          UID: '0',
-          EUID: '0',
-        }),
-  }).map(([name, value]): [string, string[]] => [name, [value]])
-  if (!machine)
-    shellDefaults.push(['BASH_VERSINFO', ['5', '2', '21', '1', 'release', 'x86_64-pc-linux-gnu']])
-
   let dirsReady: Promise<void> | undefined
   const ensureDirs = () => {
     if (machine) return Promise.resolve()
@@ -474,11 +324,8 @@ export async function create(options: create.Options = {}): Promise<Bash> {
     signal: AbortSignal
     stdin: Uint8Array
   }): Promise<{ status: number; stderr: Uint8Array; stdout: Uint8Array }> => {
-    const [, engine] = await Promise.all([
-      ensureDirs(),
-      options.psh === undefined ? Promise.resolve(undefined) : WasmModule.resolve(options.psh),
-    ])
-    if (engine) {
+    const [, engine] = await Promise.all([ensureDirs(), WasmModule.resolve(psh)])
+    {
       const ran = await Psh.run(engine, {
         commandFs: request.fs,
         commands,
@@ -510,38 +357,6 @@ export async function create(options: create.Options = {}): Promise<Bash> {
         stdout: ran.stdout,
       }
     }
-    const state = new Shell.State()
-    state.cwd = request.cwd
-    for (const [name, value] of Object.entries({ ...request.env, PWD: request.cwd })) {
-      state.vars.set(name, [value])
-      state.exported.add(name)
-    }
-    const runner = new Shell.Runner(
-      {
-        fs: request.fs,
-        commands,
-        fetch: safeFetch,
-        fallback: options.fallback || machine !== undefined,
-        limits,
-        ...(machine ? { machine } : {}),
-      },
-      state,
-      request.signal,
-    )
-    const stdout = new Shell.Output(limits.maxOutputLength, false)
-    const stderr = new Shell.Output(limits.maxOutputLength, false)
-    let status: number
-    try {
-      status = await Shell.run(runner, request.script, {
-        stdin: new Shell.Input(decode(request.stdin)),
-        stdout,
-        stderr,
-      })
-    } catch (error) {
-      stderr.write('bash: ' + (error instanceof Error ? error.message : String(error)) + '\n')
-      status = 1
-    }
-    return { status, stderr: encode(stderr.text()), stdout: encode(stdout.text()) }
   }
 
   const emit = (event: Event) => {
@@ -553,9 +368,7 @@ export async function create(options: create.Options = {}): Promise<Bash> {
 
   const commandOf = (script: string): string => {
     const name = /^\s*([A-Za-z_][\w.-]*)(?=\s|;|\||&|$)/.exec(script.slice(0, 128))?.[1]
-    return name !== undefined && (commands.has(name) || Object.hasOwn(Shell.BUILTINS, name))
-      ? name
-      : 'other'
+    return name !== undefined && commands.has(name) ? name : 'other'
   }
 
   const shell: Bash = {
@@ -582,19 +395,16 @@ export async function create(options: create.Options = {}): Promise<Bash> {
         execOptions.signal?.removeEventListener('abort', onAbort)
       }
       let directory: string
-      let engine: WebAssembly.Module | undefined
+      let engine: WebAssembly.Module
       try {
         directory =
           execOptions.cwd === undefined ? cwd : FileSystem.resolvePath(cwd, execOptions.cwd)
-        ;[, engine] = await Promise.all([
-          ensureDirs(),
-          options.psh === undefined ? Promise.resolve(undefined) : WasmModule.resolve(options.psh),
-        ])
+        ;[, engine] = await Promise.all([ensureDirs(), WasmModule.resolve(psh)])
       } catch (error) {
         cleanup()
         throw error
       }
-      if (engine) {
+      {
         const outcome = await engineRun(engine, {
           controller,
           directory,
@@ -630,93 +440,6 @@ export async function create(options: create.Options = {}): Promise<Bash> {
           exitCode: outcome.exitCode,
           truncated: outcome.truncated,
         }
-      }
-
-      const state = new Shell.State()
-      state.cwd = directory
-      const vars = state.vars
-      for (const [name, value] of Object.entries(env)) {
-        vars.set(name, [value])
-        state.exported.add(name)
-      }
-      if (execOptions.env)
-        for (const [name, value] of Object.entries(execOptions.env)) {
-          vars.set(name, [value])
-          state.exported.add(name)
-        }
-      vars.set('PWD', [directory])
-      state.exported.add('PWD')
-      for (const [name, value] of shellDefaults)
-        if (!vars.has(name))
-          vars.set(name, name === 'BASH_EXECUTION_STRING' ? [script] : value.slice())
-      if (machine) vars.known = new Set(vars.keys())
-      const budget = { used: 0, refused: false }
-      const runner = new Shell.Runner(
-        {
-          fs: budgeted(fs, limits.maxFileOperations, budget),
-          commands,
-          fetch: safeFetch,
-          fallback: options.fallback || machine !== undefined,
-          limits: { ...limits, timeoutMs },
-          ...(machine ? { machine } : {}),
-        },
-        state,
-        controller.signal,
-      )
-      const stdout = new Shell.Output(limits.maxOutputLength, false)
-      const stderr = new Shell.Output(limits.maxOutputLength, false)
-      let exitCode: number
-      let category: Category | undefined
-      try {
-        exitCode = await Shell.run(runner, script, {
-          stdin:
-            machine && execOptions.stdin === undefined
-              ? Shell.Input.machine()
-              : new Shell.Input(execOptions.stdin),
-          stdout,
-          stderr,
-        })
-      } catch (error) {
-        stderr.write('bash: ' + (error instanceof Error ? error.message : String(error)) + '\n')
-        exitCode = 1
-        category = 'exception'
-      } finally {
-        clearTimeout(timer)
-        execOptions.signal?.removeEventListener('abort', onAbort)
-      }
-      const truncated = stdout.truncated || stderr.truncated
-      if (exitCode === 0) category = 'none'
-      else if (execOptions.signal?.aborted)
-        category =
-          (execOptions.signal.reason as { name?: unknown } | undefined)?.name === 'TimeoutError'
-            ? 'timeout'
-            : 'cancelled'
-      else if (timedOut) category = 'timeout'
-      else if (budget.refused) category = 'search_admission'
-      else if (category === undefined)
-        category =
-          runner.failure === 'syntax'
-            ? 'syntax'
-            : runner.failure === 'limit'
-              ? 'resource_limit'
-              : exitCode === 127
-                ? 'command_not_found'
-                : 'command_exit'
-      emit({
-        phase: 'finished',
-        call,
-        command,
-        status: exitCode === 0 ? 'success' : 'error',
-        category,
-        exitCode,
-        durationMs: Date.now() - started,
-        outputTruncated: truncated,
-      })
-      return {
-        stdout: display(stdout.text()),
-        stderr: display(stderr.text()),
-        exitCode,
-        truncated,
       }
     },
 

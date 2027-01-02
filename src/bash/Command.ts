@@ -1,2 +1,2 @@
-export { CommandError, PipeError, streaming } from './internal/Shell.ts'
-export type { CommandContext as Context, CommandHandler as Handler } from './internal/Shell.ts'
+export { CommandError, PipeError, streaming } from './internal/Context.ts'
+export type { CommandContext as Context, CommandHandler as Handler } from './internal/Context.ts'

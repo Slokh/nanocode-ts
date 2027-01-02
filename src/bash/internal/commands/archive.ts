@@ -1,6 +1,6 @@
 import { decode, encode } from '../Fs.ts'
 
-export type TarEntry = {
+type TarEntry = {
   name: string
   type: 'file' | 'directory' | 'symlink' | 'link' | 'other'
   data: Uint8Array

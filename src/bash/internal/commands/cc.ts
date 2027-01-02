@@ -1,8 +1,8 @@
 import * as Cc from '../../Cc.ts'
 import type { FileSystem } from '../../FileSystem.ts'
 import { decode, encode, parentOf } from '../Fs.ts'
-import { CommandError, type CommandHandler } from '../Shell.ts'
-import { mkdirs } from './files.ts'
+import { CommandError, type CommandHandler } from '../Context.ts'
+import { mkdirs } from '../Fs.ts'
 
 const WS_PREFIX = '__ws'
 const WS_CWD_PREFIX = '__ws_cwd'

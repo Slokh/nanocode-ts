@@ -293,7 +293,7 @@ export async function runSeam12(seed: number): Promise<SeamResult> {
   }
 
   {
-    assert.equal(Bash.commandNames.length, 144)
+    assert.equal(Bash.commandNames.length, 48)
     const sh = await Bash.create({ fs: MemoryFileSystem.create() })
     const cmds = [
       ['echo \'{"a":42}\' | jq .a', '42'],
@@ -385,7 +385,7 @@ export async function runSeam12(seed: number): Promise<SeamResult> {
       'Bash.create executes 0 SQL ops until first exec and recovers cleanly from transient ensureDirs faults',
       'AGENTS.md TTL cache enforces strict cross-tenant isolation across Mount and SqlFileSystem scopes, singleflights bursts, preserves cache on unrelated writes, and invalidates immediately on instruction file mutations',
       'WasmModule.resolve singleflights concurrent callers, evicts rejected thunks for clean retry, and caches resolved modules for synchronous peek',
-      'lazy Bash command groups preserve all 144 command names and execute cleanly under concurrent first invocations',
+      'lazy Bash command groups preserve all 48 command names and execute cleanly under concurrent first invocations',
       'SqlFileSystem shares files.schema readiness per SqlHost and recovers cleanly from transient schema failures',
       'RustPython.layered probe/hasFile checks absence without triggering missed() side effects',
     ],

@@ -1,4 +1,4 @@
-import { CommandError, type CommandHandler } from '../Shell.ts'
+import { CommandError, type CommandHandler } from '../Context.ts'
 import { decode, encode } from '../Fs.ts'
 
 type Yaml = null | boolean | number | string | Yaml[] | { [key: string]: Yaml }
@@ -351,7 +351,7 @@ class Parser {
   }
 }
 
-export function parseYaml(text: string): Yaml[] {
+function parseYaml(text: string): Yaml[] {
   const documents: Yaml[] = []
   let current: Line[] = []
   let started = false
@@ -433,7 +433,7 @@ function scalarText(value: Yaml): string {
   return format(value as string)
 }
 
-export function stringifyYaml(value: Yaml, indent = 0): string {
+function stringifyYaml(value: Yaml, indent = 0): string {
   const pad = ' '.repeat(indent)
   if (Array.isArray(value)) {
     if (!value.length) return pad + '[]\n'

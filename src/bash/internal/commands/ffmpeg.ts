@@ -1,6 +1,6 @@
 import { parentOf } from '../Fs.ts'
-import { CommandError, type CommandHandler } from '../Shell.ts'
-import { mkdirs } from './files.ts'
+import { CommandError, type CommandHandler } from '../Context.ts'
+import { mkdirs } from '../Fs.ts'
 
 type Codec = 'pcm_f32le' | 'pcm_s16le'
 

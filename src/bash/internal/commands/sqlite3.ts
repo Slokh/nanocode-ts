@@ -1,7 +1,7 @@
 import * as Sqlite from '../../Sqlite.ts'
 import { decode, encode, parentOf } from '../Fs.ts'
-import { CommandError, type CommandContext, type CommandHandler } from '../Shell.ts'
-import { mkdirs } from './files.ts'
+import { CommandError, type CommandContext, type CommandHandler } from '../Context.ts'
+import { mkdirs } from '../Fs.ts'
 import { put } from './util.ts'
 
 type Mode =

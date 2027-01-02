@@ -1,8 +1,8 @@
-import { CommandError, PipeError, type CommandContext, type CommandHandler } from '../Shell.ts'
+import { CommandError, PipeError, type CommandContext, type CommandHandler } from '../Context.ts'
 import { FsError } from '../../FileSystem.ts'
 import { decode, encode, parentOf } from '../Fs.ts'
 import { escapes } from '../Text.ts'
-import { mkdirs } from './files.ts'
+import { mkdirs } from '../Fs.ts'
 
 const VALUES = new Set([
   '-X',

@@ -1,6 +1,6 @@
 import { FsError, normalize, type FileStat, type FileSystem, type LinkStat } from './FileSystem.ts'
 import { baseOf, parentOf } from './internal/Fs.ts'
-import { MachineError } from './internal/Shell.ts'
+import { MachineError } from './internal/Context.ts'
 
 export type Entry = {
   kind: 'directory' | 'file'

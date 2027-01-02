@@ -1,4 +1,4 @@
-import { CommandError, type CommandContext, type CommandHandler } from '../Shell.ts'
+import { CommandError, type CommandContext, type CommandHandler } from '../Context.ts'
 import { FsError, normalize, type FileSystem, type NewFile } from '../../FileSystem.ts'
 import { breathe, decode, encode, parentOf, writeMany } from '../Fs.ts'
 import { TarReader } from './archive.ts'

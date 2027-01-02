@@ -1,6 +1,6 @@
 import { decode, encode, fromBase64, parentOf, toBase64 } from '../Fs.ts'
-import { CommandError, type CommandContext, type CommandHandler } from '../Shell.ts'
-import { mkdirs } from './files.ts'
+import { CommandError, type CommandContext, type CommandHandler } from '../Context.ts'
+import { mkdirs } from '../Fs.ts'
 import { put } from './util.ts'
 
 type Asn1Node = {

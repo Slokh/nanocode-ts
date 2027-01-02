@@ -1,6 +1,6 @@
 import { byte } from './Fs.ts'
 
-export const CLASSES: Record<string, string> = {
+const CLASSES: Record<string, string> = {
   alpha: 'a-zA-Z',
   digit: '0-9',
   alnum: 'a-zA-Z0-9',
@@ -34,7 +34,7 @@ const UNICODE: Record<string, string> = {
 
 const unicodeClasses = new Map<string, string>()
 
-export function unicodeClass(name: string): string {
+function unicodeClass(name: string): string {
   const known = unicodeClasses.get(name)
   if (known !== undefined) return known
   const hex = (code: number) => '\\u' + code.toString(16).padStart(4, '0')
@@ -94,11 +94,11 @@ function bracket(
   return undefined
 }
 
-export function escapeRegExp(text: string): string {
+function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 }
 
-export function globSource(pattern: string, path = false, extended = false): string {
+function globSource(pattern: string, path = false, extended = false): string {
   let out = ''
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i]
@@ -159,16 +159,6 @@ function alternatives(body: string): string[] {
 
 export function globRegExp(pattern: string, flags = ''): RegExp {
   return new RegExp('^' + globSource(pattern) + '$', flags)
-}
-
-export function hasGlob(pattern: string, extended = false): boolean {
-  for (let i = 0; i < pattern.length; i++) {
-    if (pattern[i] === '\\') i++
-    else if (extended && '+@!'.includes(pattern[i]) && pattern[i + 1] === '(') return true
-    else if (pattern[i] === '*' || pattern[i] === '?') return true
-    else if (pattern[i] === '[' && bracket(pattern, i, true)) return true
-  }
-  return false
 }
 
 export function boundary(kind: string, word: string, blocked = word): string {
@@ -282,10 +272,6 @@ export function lines(text: string): string[] {
   return parts
 }
 
-export function joinLines(parts: string[]): string {
-  return parts.length ? parts.join('\n') + '\n' : ''
-}
-
 const ESCAPE = /^\\(0[0-7]{0,3}|x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[\s\S])/
 const FORMAT_ESCAPE =
   /^\\(0[0-7]{0,3}|[1-7][0-7]{0,2}|x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[\s\S])/
@@ -332,7 +318,7 @@ export function escapes(text: string, format = false): [string, boolean] {
   return [out, false]
 }
 
-export type FormatValue = string | number
+type FormatValue = string | number
 
 function pad(text: string, width: number, left: boolean, zero: boolean): string {
   if (text.length >= width) return text
@@ -344,7 +330,7 @@ function pad(text: string, width: number, left: boolean, zero: boolean): string 
   return ' '.repeat(width - text.length) + text
 }
 
-export function toNumber(value: FormatValue, octal = false): number {
+function toNumber(value: FormatValue, octal = false): number {
   if (typeof value === 'number') return value
   const text = value.trim()
   if (/^['"]/.test(text)) return text.length > 1 ? text.codePointAt(1)! : 0
@@ -390,7 +376,7 @@ function general(n: number, precision: number, alternate: boolean): string {
   return body
 }
 
-export function formatNumber(n: number, precision = 6): string {
+function formatNumber(n: number, precision = 6): string {
   if (Number.isInteger(n) && Math.abs(n) < 1e16) return String(n)
   if (!Number.isFinite(n)) return Number.isNaN(n) ? 'nan' : n < 0 ? '-inf' : 'inf'
   return (n < 0 ? '-' : '') + general(n, precision, false)

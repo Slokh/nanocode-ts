@@ -1,4 +1,4 @@
-import { CommandError, type CommandContext, type CommandHandler } from '../Shell.ts'
+import { CommandError, type CommandContext, type CommandHandler } from '../Context.ts'
 import { decode } from '../Fs.ts'
 import { globRegExp } from '../Text.ts'
 

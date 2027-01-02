@@ -1,5 +1,5 @@
 import * as WasmModule from '../../../internal/WasmModule.ts'
-import { LimitError } from '../Shell.ts'
+import { LimitError } from '../Context.ts'
 import type * as Wasm from '../../Wasm.ts'
 
 export type ValueType = 'i32' | 'i64' | 'f32' | 'f64' | 'v128' | 'ref'

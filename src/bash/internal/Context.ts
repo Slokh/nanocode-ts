@@ -496,3 +496,36 @@ export type CommandContext = {
 }
 
 export type CommandHandler = (context: CommandContext) => Promise<number | void> | number | void
+
+export class ExitSignal {
+  readonly status: number
+  constructor(status: number) {
+    this.status = status
+  }
+}
+
+const STREAMS = new WeakSet<CommandHandler>()
+
+export function streaming<T extends CommandHandler>(handler: T): T {
+  STREAMS.add(handler)
+  return handler
+}
+
+export function buffered(handler: CommandHandler): boolean {
+  return !STREAMS.has(handler)
+}
+
+export const UNSUPPORTED =
+  /^(unrecognized|invalid|unsupported|unknown) option|^Unknown option|not supported|network access is not available/
+
+export function missing(name: string): string {
+  if (/^(node|nodejs|npm|npx|pnpm|yarn|bun|bunx|deno|tsc|tsx|ts-node)$/.test(name))
+    return ' (this simulated shell has no JavaScript runtime or package manager)'
+  if (/^(python[23]?(\.\d+)?|pip3?|pytest|ipython)$/.test(name))
+    return ' (Python is not available on this host)'
+  if (
+    /^(psql|mysql|cargo|rustc|go|java|javac|ruby|perl|php|docker|sudo|apt|apt-get|brew)$/.test(name)
+  )
+    return ' (this simulated shell has no ' + name + ')'
+  return ''
+}

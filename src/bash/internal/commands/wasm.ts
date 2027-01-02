@@ -4,10 +4,10 @@ import {
   megabytes,
   type CommandContext,
   type CommandHandler,
-} from '../Shell.ts'
+} from '../Context.ts'
 import { FsError, normalize, type FileSystem } from '../../FileSystem.ts'
 import { decode, encode, fromBase64, parentOf, toBase64 } from '../Fs.ts'
-import { mkdirs } from './files.ts'
+import { mkdirs } from '../Fs.ts'
 import { wat2wasm } from './wat.ts'
 import { load, Refused, Trap, type HostFunction, type Live, type Loaded } from './engine.ts'
 import * as WasmModule from '../../../internal/WasmModule.ts'

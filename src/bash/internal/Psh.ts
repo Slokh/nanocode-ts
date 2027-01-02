@@ -1,6 +1,6 @@
 import * as FileSystem from '../FileSystem.ts'
 import { breathe, decode, encode, plain } from './Fs.ts'
-import * as Shell from './Shell.ts'
+import * as Shell from './Context.ts'
 
 export type Ended =
   | 'cancelled'
@@ -1121,10 +1121,10 @@ function isWasmFile(host: Host, path: string): boolean {
   }
 }
 
-function resolvePathWasm(host: Host, name: string): string | undefined {
+function resolvePathWasm(host: Host, name: string, cwd = host.options.cwd): string | undefined {
   if (!host.options.commands.has('wasm')) return undefined
   if (name.includes('/')) {
-    const resolved = FileSystem.resolvePath(host.options.cwd, name)
+    const resolved = FileSystem.resolvePath(cwd, name)
     return name.endsWith('.wasm') || isWasmFile(host, resolved) ? name : undefined
   }
   for (const dir of (host.options.env.PATH ?? '/usr/local/bin:/usr/bin:/bin')
@@ -1268,7 +1268,7 @@ async function command(instance: Instance, call: command.Call): Promise<number> 
   const x = instance.exports
   const first = call.argv[0] ?? ''
   const direct = !first.includes('/') && options.commands.has(first)
-  const wasmTarget = direct ? undefined : resolvePathWasm(host, first)
+  const wasmTarget = direct ? undefined : resolvePathWasm(host, first, call.cwd)
   const path = wasmTarget !== undefined
   const name = path ? 'wasm' : first
   const handler = options.commands.get(name)
@@ -1389,8 +1389,7 @@ async function command(instance: Instance, call: command.Call): Promise<number> 
 
   let status: number
   try {
-    if (!stdin.ready && Shell.buffered(name, { commands: options.commands, handler }))
-      await stdin.fill()
+    if (!stdin.ready && Shell.buffered(handler)) await stdin.fill()
     status = (await handler(context)) ?? 0
   } catch (error) {
     status = await (async () => {
@@ -1431,4 +1430,27 @@ declare namespace command {
     pid: number
     proc: Proc
   }
+}
+
+let packagedModule: Promise<WebAssembly.Module> | undefined
+
+export function packaged(): Promise<WebAssembly.Module> {
+  packagedModule ??= (async () => {
+    const process = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } })
+      .process
+    const fs = process?.getBuiltinModule?.('node:fs') as
+      | { promises: { readFile(path: URL): Promise<Uint8Array> } }
+      | undefined
+    const meta = import.meta as { resolve?: (specifier: string) => string }
+    if (!fs || !meta.resolve)
+      throw new Error(
+        "the shell needs nanocode-ts's psh.wasm: this host can't load it, so pass it as the psh option",
+      )
+    const bytes = await fs.promises.readFile(new URL(meta.resolve('nanocode-ts/psh.wasm')))
+    return (
+      WebAssembly as unknown as { compile(bytes: Uint8Array): Promise<WebAssembly.Module> }
+    ).compile(bytes)
+  })()
+  packagedModule.catch(() => (packagedModule = undefined))
+  return packagedModule
 }
