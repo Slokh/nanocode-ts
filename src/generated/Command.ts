@@ -34,6 +34,7 @@ export type Command =
         instruction_revision?: number
       }
     }
+  | { drive: { session: string; next?: string } }
   | { steered: { session: string; request_id: string; prompt: string } }
   | { move_queued: { session: string; request_id: string; into?: string } }
   | { replace: { session: string; request_id: string; edit_id: string; text: string } }
