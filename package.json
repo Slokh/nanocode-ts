@@ -26,7 +26,9 @@
     "example:board-postgres:soak": "node examples/board-postgres/soak.ts",
     "check:types": "tsc --noEmit && tsc --noEmit -p tsconfig.vercel.json && tsc --noEmit -p tsconfig.cloudflare.json && tsc --noEmit -p examples/board-agents && tsc --noEmit -p examples/board-durable-object && tsc --noEmit -p examples/board-durable-object/tsconfig.worker.json && tsc --noEmit -p examples/board-postgres",
     "prepare": "node scripts/prepare.mjs",
-    "test": "node scripts/test.ts"
+    "test": "node scripts/test.ts",
+    "generate:types": "scripts/generate-types.sh",
+    "check:generated": "scripts/generate-types.sh && git diff --exit-code -- src/generated && test -z \"$(git ls-files --others --exclude-standard -- src/generated)\""
   },
   "exports": {
     ".": {

@@ -1,0 +1,11 @@
+[package]
+name = "nanocode-ts-types"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+nanocode-app-host = { path = "../../nanocodex/crates/app/host" }
+ts-rs = { version = "12.0.1", default-features = false, features = ["serde-compat", "serde-json-impl", "no-serde-warnings"] }
