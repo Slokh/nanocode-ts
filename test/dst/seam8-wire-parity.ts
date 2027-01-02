@@ -101,13 +101,13 @@ export async function runSeam8(seed: number): Promise<SeamResult> {
   const repoRoot = Path.resolve(import.meta.dirname, '..', '..')
   const wasmSrc = Fs.readFileSync(Path.join(repoRoot, 'src', 'wasm.rs'), 'utf8')
   const contractsSrc = Fs.readFileSync(Path.join(repoRoot, 'src', 'Contracts.ts'), 'utf8')
-  const codexBlockIdx = wasmSrc.indexOf('fn codex_harness(')
-  assert.ok(codexBlockIdx >= 0, 'codex_harness must exist in src/wasm.rs')
+  const codexBlockIdx = wasmSrc.indexOf('fn codex_settings(')
+  assert.ok(codexBlockIdx >= 0, 'codex_settings must exist in src/wasm.rs')
   const nextFnIdx = wasmSrc.indexOf('\nfn ', codexBlockIdx + 1)
   const codexBlock = wasmSrc.slice(codexBlockIdx, nextFnIdx === -1 ? wasmSrc.length : nextFnIdx)
   assert.ok(
-    codexBlock.includes('.per_session_prompt_cache_key()'),
-    'codex_harness in src/wasm.rs must enable .per_session_prompt_cache_key() to avoid cross-session prefix cache collisions',
+    codexBlock.includes('per_session_prompt_cache_key: true'),
+    'codex_settings in src/wasm.rs must enable per_session_prompt_cache_key to avoid cross-session prefix cache collisions',
   )
   assert.ok(
     wasmSrc.includes('environment.as_ref().map(ClaudeEnvironment::from_host)') &&
