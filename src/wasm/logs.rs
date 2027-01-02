@@ -94,6 +94,7 @@ impl Log {
         }
     }
 
+    #[cfg(not(feature = "app"))]
     pub async fn finish(
         &self,
         request_id: &str,
@@ -105,6 +106,7 @@ impl Log {
         }
     }
 
+    #[cfg(not(feature = "app"))]
     pub async fn cancel(
         &self,
         request_id: &str,
@@ -149,6 +151,7 @@ impl Log {
         }
     }
 
+    #[cfg(not(feature = "app"))]
     pub async fn replace_queued(
         &self,
         request_id: &str,

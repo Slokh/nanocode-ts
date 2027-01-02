@@ -1,7 +1,7 @@
 #[cfg(feature = "board")]
 mod board;
-#[cfg(not(nanocode_gates_only))]
-mod branch;
+#[cfg(feature = "app")]
+mod app;
 mod bridge;
 #[cfg(feature = "local-cells")]
 mod cells;
@@ -44,24 +44,28 @@ use std::{
 use nanocode::antigravity::GoogleBuilder;
 #[cfg(not(nanocode_gates_only))]
 use nanocode::{
-    AgentId, SubagentControl,
+    SubagentControl,
     durability::{BranchCursor, BranchExport, BranchPage},
 };
 #[cfg(not(nanocode_codex_only))]
 use nanocode::{
     ClaudeClient, ClaudeHarness, ClaudeModel, HarnessFamily, Nanocode, claude::ClaudeEnvironment,
 };
+#[cfg(not(feature = "app"))]
 use nanocode::{
-    ModelInfo, ModelSelection, ModelTransport, NanocodeError, PromptRejection,
+    ModelInfo, NanocodeError,
+    session_host::{InboxError, LogEntry, Replaced, Submitted},
+};
+use nanocode::{
+    ModelSelection, ModelTransport, PromptRejection,
     ServiceTier, SteerReceiptStatus, Thinking, Tools,
     agent::input::UserInput,
     backend::Prompt,
-    durability::{InitialSettings, SessionRecord, SessionStore},
+    durability::{InitialSettings, SessionRecord},
     hedge::{HedgePolicy, Hedging},
     host_session::{Environment, Policy},
     session_host::{
-        Driven, ImportedTurn, InboxError, LogEntry, LoggedEvent, Replaced, Submission, Submitted,
-        TurnInbox, TurnRecord, TurnState,
+        Driven, ImportedTurn, LoggedEvent, Submission, TurnInbox, TurnRecord, TurnState,
     },
     tool_contract::{Tool, ToolCollection},
 };
@@ -70,7 +74,7 @@ use nanocode::{
     CodexHarness, Model, OpenAi,
     agent::ExecutionEnvironment,
     codex::{
-        CyberAccessProgram as SdkCyberAccessProgram, OpenAiAuth, auto_compact_token_limit,
+        CyberAccessProgram as SdkCyberAccessProgram, OpenAiAuth,
         transport::{ChatGateway, ResponsesGateway, ResponsesHistory, ResponsesTransport},
     },
 };
@@ -245,6 +249,23 @@ enum Gateway {
 }
 
 impl Provider {
+    #[cfg(feature = "app")]
+    const fn shared(self) -> nanocode_app_host::settings::Provider {
+        use nanocode_app_host::settings::Provider as Shared;
+        match self {
+            #[cfg(feature = "antigravity")]
+            Self::Antigravity => Shared::Antigravity,
+            #[cfg(not(nanocode_codex_only))]
+            Self::Claude => Shared::Claude,
+            #[cfg(feature = "codex")]
+            Self::Codex => Shared::Codex,
+            #[cfg(feature = "freehand")]
+            Self::Freehand => Shared::Freehand,
+            #[cfg(feature = "pi")]
+            Self::Pi => Shared::Pi,
+        }
+    }
+
     fn model(self) -> ModelSelection {
         match self {
             #[cfg(feature = "antigravity")]
@@ -707,6 +728,9 @@ struct Session {
     hand_tools: Arc<remote::ToolSelections>,
     #[cfg(not(nanocode_gates_only))]
     hands: RefCell<HashMap<String, Hand>>,
+    #[cfg(feature = "app")]
+    shared: Arc<nanocode_app_host::session::Session>,
+    #[cfg(not(feature = "app"))]
     inbox: TurnInbox<Log>,
     #[cfg(not(nanocode_gates_only))]
     mcp_unavailable: Vec<String>,
@@ -714,7 +738,6 @@ struct Session {
     #[cfg(not(nanocode_gates_only))]
     remote_children: Option<Arc<nanocode::RemoteChildren>>,
     scope: String,
-    store: SessionStore,
     #[cfg(not(nanocode_gates_only))]
     subagents: Option<SubagentControl>,
 }
@@ -754,8 +777,8 @@ struct ObjectContext {
 }
 
 struct Modules {
-    #[cfg(not(nanocode_gates_only))]
-    branch: branch::Saved,
+    #[cfg(feature = "app")]
+    app: app::Saved,
     events: events::Saved,
     gates: gates::Saved,
     #[cfg(not(nanocode_gates_only))]
@@ -766,8 +789,8 @@ struct Modules {
 
 fn save_modules() -> Modules {
     Modules {
-        #[cfg(not(nanocode_gates_only))]
-        branch: branch::save(),
+        #[cfg(feature = "app")]
+        app: app::save(),
         events: events::save(),
         gates: gates::save(),
         #[cfg(not(nanocode_gates_only))]
@@ -778,8 +801,8 @@ fn save_modules() -> Modules {
 }
 
 fn restore_modules(m: Modules) {
-    #[cfg(not(nanocode_gates_only))]
-    branch::restore(m.branch);
+    #[cfg(feature = "app")]
+    app::restore(m.app);
     events::restore(m.events);
     gates::restore(m.gates);
     #[cfg(not(nanocode_gates_only))]
@@ -2516,6 +2539,60 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
         }
         (Some(_) | None, _) => None,
     };
+    #[cfg(feature = "app")]
+    let shared = {
+        let core = app::core();
+        let _ = core.provide_storage(nanocode_app_host::session::Storage::hosted(store.clone()));
+        nanocode_app_host::session::start(
+            &core,
+            nanocode_app_host::session::Start {
+                id: config.scope.clone(),
+                runtime: (*runtime).clone(),
+                store: store.clone(),
+                record,
+                log: Arc::clone(&log) as Arc<dyn nanocode_app_host::records::Records>,
+                inbox: Some(host),
+                provider: config.provider.shared(),
+                coalesce,
+                live_deltas: config.live_deltas,
+                driving: nanocode_app_host::session::Driving::Host,
+                gate: None,
+            },
+        )
+        .await
+        .map_err(|error| match error.strip_prefix("configuration: ") {
+            Some(_) => Opening::Configuration(error),
+            None => Opening::Failed(error),
+        })?;
+        core.sessions.get(&config.scope).map_err(Opening::Failed)?
+    };
+    #[cfg(not(nanocode_gates_only))]
+    if let Some((subagents, resume)) = reopen {
+        subagents
+            .reopen_facts(&config.session_id, resume)
+            .await
+            .map_err(|error| Opening::Failed(error.to_string()))?;
+    }
+    #[cfg(feature = "app")]
+    return Ok(Session {
+        activity: Cell::new(Activity::Idle),
+        #[cfg(not(nanocode_gates_only))]
+        executors,
+        #[cfg(not(nanocode_gates_only))]
+        hand_tools,
+        #[cfg(not(nanocode_gates_only))]
+        hands: RefCell::new(hands),
+        shared,
+        #[cfg(not(nanocode_gates_only))]
+        mcp_unavailable,
+        model,
+        scope: config.scope,
+        #[cfg(not(nanocode_gates_only))]
+        remote_children,
+        #[cfg(not(nanocode_gates_only))]
+        subagents,
+    });
+    #[cfg(not(feature = "app"))]
     match TurnInbox::open(
         (*runtime).clone(),
         &store,
@@ -2528,13 +2605,6 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     {
         Ok((inbox, pump)) => {
             bridge::spawn(pump);
-            #[cfg(not(nanocode_gates_only))]
-            if let Some((subagents, resume)) = reopen {
-                subagents
-                    .reopen_facts(&config.session_id, resume)
-                    .await
-                    .map_err(|error| Opening::Failed(error.to_string()))?;
-            }
             Ok(Session {
                 activity: Cell::new(Activity::Idle),
                 #[cfg(not(nanocode_gates_only))]
@@ -2550,7 +2620,6 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                 scope: config.scope,
                 #[cfg(not(nanocode_gates_only))]
                 remote_children,
-                store,
                 #[cfg(not(nanocode_gates_only))]
                 subagents,
             })
@@ -2589,21 +2658,22 @@ async fn init(config: Box<RawValue>) -> Result<Value, String> {
         Ok(session) => {
             #[cfg(not(nanocode_gates_only))]
             let summary = json!({
-                "session_id": session.inbox.session_id(),
-                "model": session.inbox.model(),
+                "session_id": session.inbox().session_id(),
+                "model": session.inbox().model(),
                 "mcp_unavailable": session.mcp_unavailable,
                 "attached_hands": session.hands.borrow().keys().collect::<Vec<_>>(),
             });
             #[cfg(nanocode_gates_only)]
             let summary = json!({
-                "session_id": session.inbox.session_id(),
-                "model": session.inbox.model(),
+                "session_id": session.inbox().session_id(),
+                "model": session.inbox().model(),
                 "mcp_unavailable": [],
                 "attached_hands": [],
             });
             let session = Rc::new(session);
             PHASE.set(Phase::Ready(Rc::clone(&session)));
-            bridge::spawn(async move { session.inbox.deliver_completions().await });
+            #[cfg(not(feature = "app"))]
+            bridge::spawn(async move { session.inbox().deliver_completions().await });
             Ok(summary)
         }
         Err(Opening::Configuration(error)) => {
@@ -2618,6 +2688,16 @@ async fn init(config: Box<RawValue>) -> Result<Value, String> {
 }
 
 impl Session {
+    #[cfg(feature = "app")]
+    fn inbox(&self) -> &TurnInbox<dyn nanocode_app_host::records::Records> {
+        &self.shared.inbox
+    }
+
+    #[cfg(not(feature = "app"))]
+    const fn inbox(&self) -> &TurnInbox<Log> {
+        &self.inbox
+    }
+
     #[cfg(not(nanocode_gates_only))]
     async fn attach(&self, hand: String, connection: String) -> Result<Value, String> {
         let host = remote::host(Some(connection.clone()), &self.scope).await?;
@@ -2643,13 +2723,6 @@ impl Session {
             .ok_or_else(|| "the session has no remote children".into())
     }
 
-    #[cfg(not(nanocode_gates_only))]
-    fn subagents(&self) -> Result<&SubagentControl, String> {
-        self.subagents
-            .as_ref()
-            .ok_or_else(|| "the session has no subagents".into())
-    }
-
     async fn drive(&self, next: Option<&str>) -> Result<Value, String> {
         if self.activity.get() != Activity::Idle {
             return Ok(json!({"waiting": true, "busy": true}));
@@ -2659,7 +2732,7 @@ impl Session {
         if next.is_none() {
             self.executors.await_replacement(false);
         }
-        let driven = self.inbox.drive(next).await;
+        let driven = self.inbox().drive(next).await;
         self.activity.set(Activity::Idle);
         Ok(match driven.map_err(text)? {
             Driven::Idle => json!({"idle": true}),
@@ -2688,7 +2761,7 @@ impl Session {
             return Ok(json!({"busy": true}));
         }
         let written = self
-            .inbox
+            .inbox()
             .agent()
             .snapshot(gates, bytes)
             .await
@@ -2697,12 +2770,12 @@ impl Session {
     }
 
     async fn compacting(&self) -> Result<Value, String> {
-        let admitted = !self.inbox.log().pending().await.map_err(text)?.is_empty();
-        if admitted || !self.inbox.settle().await.map_err(text)? {
+        let admitted = !self.inbox().log().pending().await.map_err(text)?.is_empty();
+        if admitted || !self.inbox().settle().await.map_err(text)? {
             return Ok(json!({"busy": true}));
         }
-        self.inbox.agent().compact().await.map_err(text)?;
-        self.inbox.settle().await.map_err(text)?;
+        self.inbox().agent().compact().await.map_err(text)?;
+        self.inbox().settle().await.map_err(text)?;
         Ok(json!({"compacted": true}))
     }
 }
@@ -2734,6 +2807,12 @@ fn submitted_prompt(
     }
 }
 
+#[cfg(feature = "app")]
+async fn submit(scope: &str, submission: Submission, buffered: bool) -> Result<Value, String> {
+    app::core().submit(scope, submission, buffered).await
+}
+
+#[cfg(not(feature = "app"))]
 async fn submit(scope: &str, submission: Submission, buffered: bool) -> Result<Value, String> {
     let log = log(scope).await?;
     let submitted = if buffered {
@@ -2755,6 +2834,21 @@ async fn submit(scope: &str, submission: Submission, buffered: bool) -> Result<V
     Ok(json!({"submitted": status, "turn": described(&record)?}))
 }
 
+#[cfg(feature = "app")]
+async fn append(scope: &str, events: Vec<Annotation>) -> Result<Value, String> {
+    let events = events
+        .into_iter()
+        .map(|Annotation { request_id, event }| {
+            Ok(nanocode_app_host::session::Annotation {
+                request_id,
+                event: serde_json::from_str(event.get()).map_err(text)?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    app::core().append(scope, events).await
+}
+
+#[cfg(not(feature = "app"))]
 async fn append(scope: &str, events: Vec<Annotation>) -> Result<Value, String> {
     let log = log(scope).await?;
     let mut entries = Vec::with_capacity(events.len());
@@ -2779,6 +2873,17 @@ async fn append(scope: &str, events: Vec<Annotation>) -> Result<Value, String> {
     Ok(json!({"appended": logged}))
 }
 
+#[cfg(feature = "app")]
+async fn replace(
+    scope: &str,
+    request_id: &str,
+    edit_id: &str,
+    edited: &str,
+) -> Result<Value, String> {
+    app::core().replace(scope, request_id, edit_id, edited).await
+}
+
+#[cfg(not(feature = "app"))]
 async fn replace(
     scope: &str,
     request_id: &str,
@@ -2805,6 +2910,16 @@ async fn replace(
     Ok(json!({"replaced": status}))
 }
 
+#[cfg(feature = "app")]
+async fn cancel(
+    scope: &str,
+    request_id: &str,
+    fields: &Map<String, Value>,
+) -> Result<Value, String> {
+    app::core().cancel(scope, request_id, fields).await
+}
+
+#[cfg(not(feature = "app"))]
 async fn cancel(
     scope: &str,
     request_id: &str,
@@ -2812,7 +2927,7 @@ async fn cancel(
 ) -> Result<Value, String> {
     let cancelled = match current() {
         Some(session) if session.scope == scope => session
-            .inbox
+            .inbox()
             .cancel(request_id, fields)
             .await
             .map_err(text)?,
@@ -2838,6 +2953,18 @@ async fn cancel(
     })
 }
 
+#[cfg(feature = "app")]
+async fn retry(
+    scope: &str,
+    request_id: &str,
+    error: &str,
+    kind: &str,
+    retry_at: u64,
+) -> Result<Value, String> {
+    app::core().retry(scope, request_id, error, kind, retry_at).await
+}
+
+#[cfg(not(feature = "app"))]
 async fn retry(
     scope: &str,
     request_id: &str,
@@ -2859,6 +2986,17 @@ async fn retry(
     Ok(json!({"turn": described(&record)?}))
 }
 
+#[cfg(feature = "app")]
+async fn finish(
+    scope: &str,
+    request_id: &str,
+    status: &str,
+    fields: &Map<String, Value>,
+) -> Result<Value, String> {
+    app::core().finish(scope, request_id, status, fields).await
+}
+
+#[cfg(not(feature = "app"))]
 async fn finish(
     scope: &str,
     request_id: &str,
@@ -2916,7 +3054,12 @@ async fn dispose() -> Result<Value, String> {
         return Ok(Value::Null);
     };
     let scope = session.scope.clone();
-    let shutdown = session.inbox.shutdown().await.map_err(text);
+    #[cfg(feature = "app")]
+    let shutdown = nanocode_app_host::session::close(&app::core(), &scope)
+        .await
+        .map(|_| ());
+    #[cfg(not(feature = "app"))]
+    let shutdown = session.inbox().shutdown().await.map_err(text);
     drop(session);
     PHASE.set(Phase::Closed);
     drop_object(&scope);
@@ -2929,6 +3072,7 @@ fn raw(value: &impl Serialize) -> Result<Box<RawValue>, String> {
 
 type Executed = Pin<Box<dyn Future<Output = Result<Box<RawValue>, String>>>>;
 
+#[cfg(not(feature = "app"))]
 fn models() -> Value {
     let entry = |id: &str,
                  model: ModelSelection,
@@ -3506,7 +3650,7 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
         #[cfg(not(nanocode_gates_only))]
         ExportBranch {
             session_id: String,
-            at: branch::At,
+            at: nanocode_app_host::branch::At,
         },
         #[cfg(not(nanocode_gates_only))]
         ExportPage {
@@ -3623,13 +3767,16 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             None => Value::Null,
         })),
         Cold::Settle {} => pending_raw(async move {
-            let settled = ready()?.inbox.settle().await.map_err(text)?;
+            let settled = ready()?.inbox().settle().await.map_err(text)?;
             raw(&settled)
         }),
         Cold::Compact {} => pending_value(async move { ready()?.compact().await }),
+        #[cfg(feature = "app")]
+        Cold::Models {} => ready_value(Ok(app::core().models())),
+        #[cfg(not(feature = "app"))]
         Cold::Models {} => ready_value(Ok(models())),
         Cold::Preconnect {} => pending_value(async move {
-            ready()?.inbox.agent().preconnect().await.map_err(text)?;
+            ready()?.inbox().agent().preconnect().await.map_err(text)?;
             Ok(Value::Null)
         }),
         Cold::Settings {
@@ -3652,7 +3799,7 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
                     .map_err(text)?;
             }
             if apply {
-                let agent = session.inbox.agent();
+                let agent = session.inbox().agent();
                 if let Some(thinking) = thinking {
                     agent.set_thinking(thinking).await.map_err(text)?;
                 }
@@ -3674,7 +3821,7 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
                 None => prompt,
             };
             let steered = ready()?
-                .inbox
+                .inbox()
                 .steer(into.as_deref(), &request_id, prompt)
                 .await
                 .map_err(text)?;
@@ -3682,7 +3829,7 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
         }),
         Cold::Steered { request_id, prompt } => pending_value(async move {
             let receipt = ready()?
-                .inbox
+                .inbox()
                 .agent()
                 .steer_receipt(request_id, Prompt::from(prompt))
                 .await
@@ -3690,117 +3837,45 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             Ok(Value::Bool(receipt == SteerReceiptStatus::Accepted))
         }),
         #[cfg(not(nanocode_gates_only))]
-        Cold::Agents {} => pending_raw(async move {
-            let session = ready()?;
-            let agents = session
-                .subagents()?
-                .agents(session.inbox.session_id())
-                .await
-                .map_err(text)?;
-            raw(&agents)
-        }),
+        Cold::Agents {} => pending_value(async move { ready()?.shared.agents(None, None).await }),
         #[cfg(not(nanocode_gates_only))]
         Cold::AgentsPage {
             after_agent_id,
             limit,
         } => pending_value(async move {
-            let session = ready()?;
-            let (agents, next) = session
-                .subagents()?
-                .agents_page(
-                    session.inbox.session_id(),
-                    after_agent_id.map(AgentId::new),
-                    limit,
-                )
+            ready()?
+                .shared
+                .agents(after_agent_id, Some(limit))
                 .await
-                .map_err(text)?;
-            Ok(json!({"agents": agents, "next_after_agent_id": next}))
         }),
         #[cfg(not(nanocode_gates_only))]
         Cold::SendUserMessage {
             agent_id,
             message,
             priority,
-        } => pending_raw(async move {
-            let session = ready()?;
-            let sent = session
-                .subagents()?
-                .send_user_message(
-                    session.inbox.session_id(),
-                    AgentId::new(agent_id),
-                    priority,
-                    message,
-                )
+        } => pending_value(async move {
+            ready()?
+                .shared
+                .send_user_message(agent_id, message, priority)
                 .await
-                .map_err(text)?;
-            raw(&sent)
         }),
         #[cfg(not(nanocode_gates_only))]
-        Cold::Interrupt { agent_id } => pending_raw(async move {
-            let session = ready()?;
-            let interrupted = session
-                .subagents()?
-                .interrupt(session.inbox.session_id(), AgentId::new(agent_id))
-                .await
-                .map_err(text)?;
-            raw(&interrupted)
-        }),
+        Cold::Interrupt { agent_id } => {
+            pending_value(async move { ready()?.shared.interrupt_subagent(agent_id).await })
+        }
         #[cfg(not(nanocode_gates_only))]
-        Cold::Close { agent_id } => pending_raw(async move {
-            let session = ready()?;
-            let closed = session
-                .subagents()?
-                .close(session.inbox.session_id(), AgentId::new(agent_id))
-                .await
-                .map_err(text)?;
-            raw(&closed)
-        }),
+        Cold::Close { agent_id } => {
+            pending_value(async move { ready()?.shared.close_subagent(agent_id).await })
+        }
         #[cfg(not(nanocode_gates_only))]
         Cold::SideQuestion { agent_id, question } => pending_value(async move {
-            let session = ready()?;
-            let answer = match agent_id {
-                Some(agent_id) => session
-                    .subagents()?
-                    .side_question(session.inbox.session_id(), AgentId::new(agent_id), question)
-                    .await
-                    .map_err(text)?,
-                None => session
-                    .inbox
-                    .agent()
-                    .side_question(question)
-                    .await
-                    .map_err(text)?,
-            };
-            Ok(json!({"text": answer.text(), "usage": answer.usage()}))
+            ready()?.shared.side_question(agent_id, question).await
         }),
         #[cfg(not(nanocode_gates_only))]
         Cold::SetBudget {
             agent_id,
             budget_usd,
-        } => pending_value(async move {
-            let budget = match budget_usd {
-                Some(usd) if !usd.is_finite() || usd <= 0.0 => {
-                    return Err("budget_usd must be a positive number of USD or null".into());
-                }
-                Some(usd) => {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "usd * 1e9 rounds to u64 nano-USD; finite positive checked above"
-                    )]
-                    let nano = (usd * 1e9).round() as u64;
-                    Some(nanocode::UsdAmount::from_nano_usd(nano))
-                }
-                None => None,
-            };
-            let session = ready()?;
-            let summary = session
-                .subagents()?
-                .set_budget(session.inbox.session_id(), AgentId::new(agent_id), budget)
-                .await
-                .map_err(text)?;
-            serde_json::to_value(summary).map_err(text)
-        }),
+        } => pending_value(async move { ready()?.shared.set_budget(agent_id, budget_usd).await }),
         #[cfg(not(nanocode_gates_only))]
         Cold::ChildEvents { session_id, events } => pending_value(async move {
             let remote = ready()?.remote_children()?;
@@ -3883,9 +3958,9 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             },
         )),
         #[cfg(not(nanocode_gates_only))]
-        Cold::ExportBranch { session_id, at } => {
-            pending_raw(async move { raw(&branch::export(&session_id, at).await?) })
-        }
+        Cold::ExportBranch { session_id, at } => pending_raw(async move {
+            raw(&app::core().export_branch(&session_id, at).await?)
+        }),
         #[cfg(not(nanocode_gates_only))]
         Cold::ExportPage {
             session_id,
@@ -3893,11 +3968,15 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             cursor,
             max_bytes,
         } => pending_raw(async move {
-            raw(&branch::page(&session_id, &export, cursor, max_bytes).await?)
+            raw(
+                &app::core()
+                    .export_page(&session_id, &export, cursor, max_bytes)
+                    .await?,
+            )
         }),
         #[cfg(not(nanocode_gates_only))]
         Cold::ImportBranch { session_id, export } => pending_value(async move {
-            let next = branch::import(&session_id, export, None).await?;
+            let next = app::core().import_branch(&session_id, export, None).await?;
             Ok(json!({"next": next}))
         }),
         #[cfg(not(nanocode_gates_only))]
@@ -3906,18 +3985,23 @@ fn dispatch_cold(op: &str, payload: &str) -> Dispatch {
             export,
             page,
         } => pending_value(async move {
-            let next = branch::import(&session_id, export, Some(&page)).await?;
+            let next = app::core()
+                .import_branch(&session_id, export, Some(&page))
+                .await?;
             Ok(json!({"next": next}))
         }),
         #[cfg(not(nanocode_gates_only))]
-        Cold::PublishBranch { session_id, export } => {
-            pending_raw(async move { raw(&branch::publish(&session_id, &export).await?) })
-        }
+        Cold::PublishBranch { session_id, export } => pending_raw(async move {
+            raw(&app::core().publish_branch(&session_id, &export).await?)
+        }),
         Cold::ImportEvents {
             scope,
             after,
             events,
         } => pending_value(async move {
+            #[cfg(feature = "app")]
+            return app::core().import_events(&scope, after, &events).await;
+            #[cfg(not(feature = "app"))]
             log(&scope)
                 .await?
                 .import_events(after, &events)

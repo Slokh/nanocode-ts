@@ -301,6 +301,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanocode-app-antigravity"
+version = "1.0.0"
+dependencies = [
+ "nanocode",
+ "nanocode-app-host",
+ "nanocode-http",
+ "serde_json",
+]
+
+[[package]]
+name = "nanocode-app-codex"
+version = "1.0.0"
+dependencies = [
+ "nanocode",
+ "nanocode-app-host",
+ "nanocode-http",
+ "nanocode-process-contracts",
+ "nanocode-tool-runtime",
+ "serde_json",
+]
+
+[[package]]
+name = "nanocode-app-host"
+version = "1.0.0"
+dependencies = [
+ "nanocode",
+ "nanocode-http",
+ "nanocode-process-contracts",
+ "nanocode-sync",
+ "nanocode-tls",
+ "nanocode-tool-runtime",
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
+name = "nanocode-app-pi"
+version = "1.0.0"
+dependencies = [
+ "nanocode",
+ "nanocode-app-host",
+ "nanocode-http",
+ "serde_json",
+]
+
+[[package]]
 name = "nanocode-audio"
 version = "1.0.0"
 dependencies = [
@@ -1283,6 +1330,10 @@ dependencies = [
  "futures-util",
  "memchr",
  "nanocode",
+ "nanocode-app-antigravity",
+ "nanocode-app-codex",
+ "nanocode-app-host",
+ "nanocode-app-pi",
  "nanocode-board",
  "nanocode-code-mode",
  "nanocode-durability-core",

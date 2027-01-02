@@ -21,6 +21,7 @@ export type Command =
         images: Array<string>
         files: Array<PromptFile>
         metadata: JsonValue
+        buffered: boolean
       }
     }
   | {

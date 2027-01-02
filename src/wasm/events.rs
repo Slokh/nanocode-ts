@@ -113,6 +113,14 @@ const EVENTS_FRAME: u8 = 1;
 
 const LIVE_FRAME: u8 = 2;
 
+pub async fn publish_live(events: Vec<LoggedEvent>) -> Result<(), String> {
+    if events.is_empty() || !LIVE.get() {
+        return Ok(());
+    }
+    notify_bytes(&frame(LIVE_FRAME, &events, false)?);
+    Ok(())
+}
+
 pub async fn publish(events: Vec<LoggedEvent>) -> Result<(), String> {
     if events.is_empty() || !PUBLISHED.get() {
         return Ok(());
@@ -171,13 +179,7 @@ impl InboxHost for WorkerInbox {
     }
 
     fn publish_live(&self, events: Vec<LoggedEvent>) -> HostFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            if events.is_empty() || !LIVE.get() {
-                return Ok(());
-            }
-            notify_bytes(&frame(LIVE_FRAME, &events, false)?);
-            Ok(())
-        })
+        Box::pin(publish_live(events))
     }
 
     fn annotate(&self) -> Map<String, Value> {

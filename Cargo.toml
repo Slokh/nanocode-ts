@@ -49,30 +49,34 @@ agents = [
     "dep:tracing",
 ]
 resume-only = ["dep:memchr", "dep:nanocode-gatelog", "dep:nanocode-zstd"]
-antigravity = ["nanocode/antigravity"]
-codex = ["nanocode/codex"]
+antigravity = ["nanocode/antigravity", "dep:nanocode-app-antigravity"]
+codex = ["nanocode/codex", "dep:nanocode-app-codex"]
 freehand = ["nanocode/freehand"]
-pi = ["nanocode/pi"]
+pi = ["nanocode/pi", "dep:nanocode-app-pi"]
 log-query = ["nanocode/log-query"]
 subagents-lite = ["nanocode/subagents-lite"]
 subagents = ["subagents-lite", "nanocode/subagents"]
 front = [
     "agents",
+    "app",
     "code-mode",
     "codex",
     "subagents-lite",
 ]
 front-claude = [
     "agents",
+    "app",
     "code-mode",
     "subagents-lite",
 ]
 front-codex = [
     "agents",
+    "app",
     "code-mode",
     "codex",
     "subagents-lite",
 ]
+app = ["dep:nanocode-app-host"]
 full = [
     "front",
     "antigravity",
@@ -89,6 +93,10 @@ heap-count = ["agents"]
 nanocode = { path = "../nanocodex/crates/nanocode", optional = true, default-features = false }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+nanocode-app-host = { path = "../nanocodex/crates/app/host", optional = true }
+nanocode-app-antigravity = { path = "../nanocodex/crates/app/antigravity", optional = true }
+nanocode-app-codex = { path = "../nanocodex/crates/app/codex", optional = true }
+nanocode-app-pi = { path = "../nanocodex/crates/app/pi", optional = true }
 nanocode-board = { path = "../nanocodex/crates/runtime/board", optional = true }
 nanocode-code-mode = { path = "../nanocodex/crates/runtime/code-mode", optional = true }
 nanocode-durability-core = { path = "../nanocodex/crates/core/durability", optional = true }
