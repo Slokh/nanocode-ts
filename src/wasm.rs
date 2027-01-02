@@ -49,7 +49,9 @@ use nanocode::{
 };
 #[cfg(not(nanocode_codex_only))]
 use nanocode::{
-    ClaudeClient, ClaudeHarness, ClaudeModel, HarnessFamily, Nanocode, claude::ClaudeEnvironment,
+    ClaudeClient, ClaudeHarness, ClaudeModel, HarnessFamily, Nanocode,
+    claude::ClaudeEnvironment,
+    host_session::claude::{ClaudeOptions, Escalate},
 };
 #[cfg(not(feature = "app"))]
 use nanocode::{
@@ -63,7 +65,10 @@ use nanocode::{
     backend::Prompt,
     durability::{InitialSettings, SessionRecord},
     hedge::{HedgePolicy, Hedging},
-    host_session::{Environment, Policy},
+    host_session::{
+        Environment, Policy,
+        claude::{ClaudeOrchestration, RefusalFallback, ResultEffort},
+    },
     session_host::{
         Driven, ImportedTurn, LoggedEvent, Submission, TurnInbox, TurnRecord, TurnState,
     },
@@ -127,14 +132,6 @@ struct Google {
     location: Option<String>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RefusalFallback {
-    #[default]
-    ReturnOnce,
-    Session,
-}
-
 #[cfg(feature = "codex")]
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -188,40 +185,6 @@ impl CodexOptions {
             },
         }
     }
-}
-
-#[cfg(not(nanocode_codex_only))]
-#[derive(Clone, Copy)]
-struct FinishLevers {
-    async_tool_yield: Option<Duration>,
-    async_tools: bool,
-    brief_final: bool,
-    brief_finish: bool,
-    finish_ambiguity: bool,
-    finish_check: bool,
-    finish_check_min_requests: Option<std::num::NonZeroU32>,
-    finish_retries: Option<std::num::NonZeroU32>,
-    fold_finish: bool,
-    headless: bool,
-    lean_cells: bool,
-    late_finish_check: Option<Duration>,
-    low_effort_rounds: bool,
-    persist_finish: bool,
-    omit_media_on_empty_cut: bool,
-    result_effort: Option<nanocode::claude::Effort>,
-    skip_finish_check: bool,
-    stop_at_target: bool,
-    yield_floor: Option<Duration>,
-    yield_share: Option<std::num::NonZeroU8>,
-    stall_nudge: Option<Duration>,
-}
-
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ClaudeOrchestration {
-    #[default]
-    CodeMode,
-    Direct,
 }
 
 #[cfg(not(nanocode_gates_only))]
@@ -451,7 +414,7 @@ struct Configuration {
     #[serde(default)]
     late_finish_check_ms: Option<std::num::NonZeroU64>,
     #[serde(default)]
-    result_effort: Option<nanocode::claude::Effort>,
+    result_effort: Option<ResultEffort>,
     #[serde(default)]
     skip_finish_check: bool,
     #[serde(default)]
@@ -553,46 +516,6 @@ fn parse_raw_or_default<T: serde::de::DeserializeOwned + Default>(
 struct AttachedHand {
     connection: String,
     hand: String,
-}
-
-#[cfg(not(nanocode_codex_only))]
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Escalate {
-    #[serde(default)]
-    context_tokens: Option<std::num::NonZeroU64>,
-    model: String,
-    #[serde(default)]
-    tool_errors: Option<std::num::NonZeroU32>,
-}
-
-#[cfg(not(nanocode_codex_only))]
-impl Escalate {
-    fn escalation(self) -> Result<nanocode::claude::Escalation, Opening> {
-        let trigger = match (self.context_tokens, self.tool_errors) {
-            (Some(context_tokens), Some(tool_errors)) => {
-                nanocode::claude::EscalationTrigger::Either {
-                    context_tokens,
-                    tool_errors,
-                }
-            }
-            (Some(context_tokens), None) => {
-                nanocode::claude::EscalationTrigger::ContextTokens(context_tokens)
-            }
-            (None, Some(tool_errors)) => {
-                nanocode::claude::EscalationTrigger::ToolErrors(tool_errors)
-            }
-            (None, None) => {
-                return Err(configuration(
-                    "escalate needs context_tokens or tool_errors",
-                ));
-            }
-        };
-        Ok(nanocode::claude::Escalation {
-            model: self.model,
-            trigger,
-        })
-    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -1099,6 +1022,39 @@ fn is_anthropic_model(model: &str) -> bool {
 }
 
 #[cfg(not(nanocode_codex_only))]
+fn claude_options(config: &Configuration, escalate: Option<Escalate>) -> ClaudeOptions {
+    ClaudeOptions {
+        async_tool_yield_ms: config.async_tool_yield_ms,
+        async_tools: config.async_tools,
+        auto_compact_window_tokens: config.auto_compact_window_tokens,
+        brief_final: config.brief_final,
+        brief_finish: config.brief_finish,
+        codesign: config.codesign,
+        escalate,
+        finish_ambiguity: config.finish_ambiguity,
+        finish_check: config.finish_check,
+        finish_check_min_requests: config.finish_check_min_requests,
+        finish_retries: config.finish_retries,
+        fold_finish: config.fold_finish,
+        headless: config.headless,
+        late_finish_check_ms: config.late_finish_check_ms,
+        lean_cells: config.lean_cells,
+        low_effort_rounds: config.low_effort_rounds,
+        omit_media_on_empty_cut: config.omit_media_on_empty_cut,
+        orchestration: config.claude_orchestration,
+        persist_finish: config.persist_finish,
+        refusal_fallback: config.refusal_fallback,
+        result_effort: config.result_effort,
+        skip_finish_check: config.skip_finish_check,
+        stall_nudge_ms: config.stall_nudge_ms,
+        stop_at_target: config.stop_at_target,
+        tool_result_tokens: config.tool_result_tokens,
+        yield_floor_ms: config.yield_floor_ms,
+        yield_share: config.yield_share,
+    }
+}
+
+#[cfg(not(nanocode_codex_only))]
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is one session setting of the Claude harness"
@@ -1109,13 +1065,9 @@ fn claude_harness(
     model: &str,
     hedging: Arc<Hedging>,
     stream_tool_input: bool,
-    auto_compact_window_tokens: Option<u64>,
     environment: Option<ClaudeEnvironment>,
-    orchestration: ClaudeOrchestration,
-    refusal_fallback: RefusalFallback,
-    levers: FinishLevers,
+    options: &ClaudeOptions,
     escalation: Option<nanocode::claude::Escalation>,
-    tool_result_tokens: Option<std::num::NonZeroU64>,
     instructions: &dyn Fn(Option<&str>) -> String,
 ) -> (ClaudeHarness, ClaudeClient) {
     let is_openai = is_openai_model(model);
@@ -1151,68 +1103,22 @@ fn claude_harness(
         client = client.subscription_compatibility();
     }
     let max_tokens = endpoint.max_tokens;
-    let harness = match orchestration {
+    let harness = match options.orchestration {
         ClaudeOrchestration::CodeMode => ClaudeHarness::new(client.clone()),
         ClaudeOrchestration::Direct => {
             ClaudeHarness::new(client.clone()).direct_tools_for(|_| true)
         }
     };
+    let options = options.clone();
     let harness = harness.configure(move |claude| {
         nanocode_sync::install_external_store(Arc::new(bridge::HostChunkStore));
-        let claude = claude
+        let mut claude = claude
             .hedging(Arc::clone(&hedging))
             .wire_chunk_store(Arc::new(bridge::HostChunkStore))
-            .tool_input_deltas(stream_tool_input);
-        let mut claude = match auto_compact_window_tokens {
-            Some(tokens) => claude.auto_compact_window_tokens(tokens),
-            None => claude,
-        }
-        .refusal_fallback_scope(match refusal_fallback {
-            RefusalFallback::ReturnOnce => nanocode::claude::RefusalFallbackScope::ReturnOnce,
-            RefusalFallback::Session => nanocode::claude::RefusalFallbackScope::Session,
-        })
-        .async_tools(levers.async_tools)
-        .brief_final(levers.brief_final)
-        .brief_finish(levers.brief_finish)
-        .finish_ambiguity(levers.finish_ambiguity)
-        .finish_check(levers.finish_check)
-        .fold_finish(levers.fold_finish)
-        .headless(levers.headless)
-        .lean_cells(levers.lean_cells)
-        .low_effort_rounds(levers.low_effort_rounds)
-        .persist_finish(levers.persist_finish)
-        .omit_media_on_empty_cut(levers.omit_media_on_empty_cut)
-        .skip_finish_check(levers.skip_finish_check)
-        .stop_at_target(levers.stop_at_target);
-        if let Some(min_left) = levers.late_finish_check {
-            claude = claude.late_finish_check(min_left);
-        }
-        if let Some(min) = levers.finish_check_min_requests {
-            claude = claude.finish_check_min_requests(min);
-        }
-        if let Some(retries) = levers.finish_retries {
-            claude = claude.finish_retries(retries);
-        }
-        if let Some(effort) = levers.result_effort {
-            claude = claude.result_effort(effort);
-        }
-        if let Some(after) = levers.async_tool_yield {
-            claude = claude.async_tool_yield(after);
-        }
-        if let Some(floor) = levers.yield_floor {
-            claude = claude.yield_floor(floor);
-        }
-        if let Some(percent) = levers.yield_share {
-            claude = claude.yield_share(percent);
-        }
-        if let Some(every) = levers.stall_nudge {
-            claude = claude.stall_nudge(every);
-        }
+            .tool_input_deltas(stream_tool_input)
+            .options(&options);
         if let Some(escalation) = &escalation {
             claude = claude.escalate(escalation.clone());
-        }
-        if let Some(limit) = tool_result_tokens {
-            claude = claude.tool_result_tokens(limit);
         }
         if let Some(environment) = &environment {
             claude = claude.environment(environment.clone());
@@ -1796,10 +1702,16 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     #[cfg(not(nanocode_codex_only))]
     let claude_search_tokens = claude.as_ref().map(|endpoint| endpoint.max_tokens);
     #[cfg(not(nanocode_codex_only))]
-    let escalation = parse_raw_opt::<Escalate>(config.escalate.take())
-        .map_err(configuration)?
-        .map(Escalate::escalation)
-        .transpose()?;
+    let escalate = parse_raw_opt::<Escalate>(config.escalate.take()).map_err(configuration)?;
+    #[cfg(not(nanocode_codex_only))]
+    let claude_options = claude_options(&config, escalate);
+    #[cfg(not(nanocode_codex_only))]
+    let escalation = claude_options
+        .escalate
+        .as_ref()
+        .map(nanocode::claude::Escalation::from_host)
+        .transpose()
+        .map_err(configuration)?;
     #[cfg(not(nanocode_codex_only))]
     let claude_model = match config.provider {
         Provider::Claude => model.as_str(),
@@ -1819,43 +1731,9 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             claude_model,
             Arc::clone(&hedging),
             config.stream_tool_input,
-            config.auto_compact_window_tokens,
             environment.as_ref().map(ClaudeEnvironment::from_host),
-            config.claude_orchestration,
-            config.refusal_fallback,
-            FinishLevers {
-                async_tool_yield: config
-                    .async_tool_yield_ms
-                    .map(|ms| Duration::from_millis(ms.get())),
-                async_tools: config.async_tools,
-                brief_final: config.brief_final,
-                brief_finish: config.brief_finish,
-                finish_ambiguity: config.finish_ambiguity,
-                finish_check: config.finish_check,
-                finish_check_min_requests: config.finish_check_min_requests,
-                finish_retries: config.finish_retries,
-                fold_finish: config.fold_finish,
-                headless: config.headless,
-                lean_cells: config.lean_cells,
-                late_finish_check: config
-                    .late_finish_check_ms
-                    .map(|ms| Duration::from_millis(ms.get())),
-                low_effort_rounds: config.low_effort_rounds,
-                persist_finish: config.persist_finish,
-                omit_media_on_empty_cut: config.omit_media_on_empty_cut,
-                result_effort: config.result_effort,
-                skip_finish_check: config.skip_finish_check,
-                stop_at_target: config.stop_at_target,
-                yield_floor: config
-                    .yield_floor_ms
-                    .map(|ms| Duration::from_millis(ms.get())),
-                yield_share: config.yield_share,
-                stall_nudge: config
-                    .stall_nudge_ms
-                    .map(|ms| Duration::from_millis(ms.get())),
-            },
-            escalation,
-            config.tool_result_tokens,
+            &claude_options,
+            escalation.clone(),
             &instructions,
         );
         let harness = harness.headless(config.headless).codesign(config.codesign);
