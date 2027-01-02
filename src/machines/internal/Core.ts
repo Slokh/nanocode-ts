@@ -1,7 +1,6 @@
-import { createJsonChannelStore, Mppx, tempo as payments } from 'mppx/client'
-import { KeyAuthorization } from 'ox/tempo'
-import { type Address, BaseError, isAddressEqual, isHex, parseUnits } from 'viem'
-import { Account, Actions, createClient, http, KeyAuthorizationManager } from 'viem/tempo'
+import type { KeyAuthorization } from 'ox/tempo'
+import { type Address, isAddressEqual, isHex, parseUnits } from 'viem'
+import { Account, Actions, createClient, http } from 'viem/tempo'
 import { tempo } from 'viem/tempo/chains'
 import * as Egress from '../../internal/Egress.ts'
 import * as AccessKey from '../AccessKey.ts'
@@ -15,20 +14,14 @@ import {
   type Init,
   json,
   type KeyRecord,
-  mach,
   rpc,
   sealer,
   type Status,
 } from '../Account.ts'
+import * as Payer from './Payer.ts'
 
 const tokenDecimals = 6
 const fileLimit = 1_000_000
-const approveSelector = '0x095ea7b3'
-const feeTokens: Address[] = [
-  '0x20c0000000000000000000000000000000000000',
-  '0x20c000000000000000000000b9537d11c60e8b50',
-  mach,
-]
 
 type Ledger = {
   calls: number
@@ -38,112 +31,23 @@ type Ledger = {
 
 type Signing = Omit<KeyRecord, 'expiry'>
 
-type Payer = {
-  context: { depositRaw?: string }
-  fetch: (input: string, init: RequestInit & { context?: unknown }) => Promise<Response>
-}
-
-function chainClient(endpoint: string) {
-  return createClient({ chain: tempo, transport: http(endpoint) })
-}
-
-type Channel = {
-  channelId?: string
-  cumulativeAmount?: string
-  descriptor?: { payee?: string; token?: string }
-}
-
-type Session = {
-  amount?: string
-  currency?: string
-  methodDetails?: { sessionSnapshot?: { channelId?: string; requiredCumulative?: string } }
-  recipient?: string
-}
-
-function exhausted(
-  channel: Channel,
-  options: { cap: bigint | undefined; request: Session },
-): boolean {
-  const { cap, request } = options
-  if (
-    cap === undefined ||
-    channel.cumulativeAmount === undefined ||
-    !channel.descriptor?.payee ||
-    !channel.descriptor.token ||
-    !request.amount ||
-    !request.currency ||
-    !request.recipient ||
-    !isAddressEqual(channel.descriptor.payee as Address, request.recipient as Address) ||
-    !isAddressEqual(channel.descriptor.token as Address, request.currency as Address)
-  )
-    return false
-  const next = BigInt(channel.cumulativeAmount) + BigInt(request.amount)
-  const snapshot = request.methodDetails?.sessionSnapshot
-  const required =
-    snapshot?.requiredCumulative !== undefined &&
-    snapshot.channelId?.toLowerCase() === channel.channelId?.toLowerCase() &&
-    BigInt(snapshot.requiredCumulative) > next
-      ? BigInt(snapshot.requiredCumulative)
-      : next
-  return required > cap
-}
-
-async function land(
-  client: ReturnType<typeof chainClient>,
-  signer: ReturnType<typeof Account.fromSecp256k1> | ReturnType<typeof Account.fromP256>,
-  current: Signing,
-  authorization: KeyAuthorization.KeyAuthorization,
-): Promise<void> {
-  const metadata = await Actions.accessKey.getMetadata(client, {
-    account: current.address,
-    accessKey: current.keyAddress,
-  })
-  if (isAddressEqual(metadata.address, current.keyAddress)) return
-  const scope = authorization.scopes?.find(
-    (entry) => entry.selector?.toLowerCase() === approveSelector,
-  )
-  if (authorization.scopes?.length && !scope)
-    throw new Error(
-      'the access key is not on Tempo yet and none of its call scopes can carry its authorization: sign in with Tempo ID again',
-    )
-  const reasons: string[] = []
-  for (const feeToken of feeTokens) {
-    const balance = await Actions.token
-      .getBalance(client, { account: current.address, token: feeToken })
-      .then((found) => found.amount)
-      .catch(() => 0n)
-    if (balance === 0n) continue
-    try {
-      await Actions.token.approveSync(client, {
-        account: signer,
-        token: scope?.address ?? mach,
-        spender: scope?.recipients?.[0] ?? current.address,
-        amount: 0n,
-        feeToken,
-      })
-      return
-    } catch (error) {
-      reasons.push(
-        `fee in ${feeToken}: ${error instanceof BaseError ? (error.details ?? error.shortMessage) : error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-  }
-  throw new Error(
-    `the access key is not on Tempo yet, and authorizing it with a self-paid transaction failed: ${reasons.join('; ') || 'the account holds none of the fee tokens (pathUSD, USDC.e, MACH)'}`,
-  )
+function units(amount: string) {
+  const [whole = '0', fraction = ''] = amount.split('.')
+  return BigInt(whole) * 10n ** BigInt(tokenDecimals) + BigInt(fraction.padEnd(tokenDecimals, '0'))
 }
 
 export function create(options: Create.Options) {
   const { store } = options
   const servers = options.servers ?? Mcp.servers
   const deposit = options.deposit
-  const endpoint = options.rpc ?? rpc
   const network = Egress.guard(options.fetch ?? ((input, init) => globalThis.fetch(input, init)))
   const sealing = sealer(options.secret)
   const sponsor = options.sponsor
   const kv = options.kv ? Kv.serve(store, { servers }) : undefined
-  let payer: { sealed: string; payer: Payer } | undefined
-  let sponsoring: Promise<Payer> | undefined
+  const payments = options.payments
+  let payer: { sealed: string; payer: Payer.Payer } | undefined
+  let sponsoring: Promise<Payer.Payer> | undefined
+  let tallying: Promise<void> = Promise.resolve()
 
   async function record(): Promise<KeyRecord | undefined> {
     const sealed = await store.get<string>('key')
@@ -192,61 +96,8 @@ export function create(options: Create.Options) {
   }
 
   async function close(): Promise<Payment.Closing[]> {
-    const current = await record()
-    if (!current) return []
-    const prefix = `channel:${current.keyAddress.toLowerCase()}:`
-    const stored = [
-      ...(await store.list<string>(`${prefix}chan:`)),
-      ...(await store.list<string>(`${prefix}idle:`)),
-    ]
-    const idle = stored
-      .map(([key, value]) => ({ channel: JSON.parse(value) as Payment.Channel, key }))
-      .filter(
-        (entry) =>
-          entry.channel.opened &&
-          BigInt(entry.channel.deposit) > BigInt(entry.channel.cumulativeAmount),
-      )
-    if (idle.length === 0) return []
-    const paying = await pay()
-    return Promise.all(
-      idle.map(async ({ channel, key }): Promise<Payment.Closing> => {
-        const url = await store.get<string>(`url:${channel.channelId.toLowerCase()}`)
-        if (!url)
-          return { channelId: channel.channelId, reason: 'no paid URL is known', state: 'failed' }
-        if (Mcp.server(url, servers))
-          return { channelId: channel.channelId, reason: 'MCP channel', state: 'failed' }
-        try {
-          const response = await paying.fetch(url, {
-            context: {
-              action: 'close',
-              channelId: channel.channelId,
-              cumulativeAmountRaw: channel.cumulativeAmount,
-              descriptor: channel.descriptor,
-            },
-            method: 'POST',
-          })
-          void response.body?.cancel().catch(() => undefined)
-          if (!response.ok)
-            return {
-              channelId: channel.channelId,
-              reason: `close returned ${response.status}`,
-              state: 'failed',
-            }
-          if (key.startsWith(`${prefix}idle:`)) await store.delete(key)
-          return {
-            channelId: channel.channelId,
-            refund: (BigInt(channel.deposit) - BigInt(channel.cumulativeAmount)).toString(),
-            state: 'closed',
-          }
-        } catch (error) {
-          return {
-            channelId: channel.channelId,
-            reason: error instanceof Error ? error.message : String(error),
-            state: 'failed',
-          }
-        }
-      }),
-    )
+    if (!(await record())) return []
+    return (await pay()).close()
   }
 
   async function logout(): Promise<boolean> {
@@ -304,217 +155,64 @@ export function create(options: Create.Options) {
     return store.delete(`file:${session}:${path}`)
   }
 
-  function route(url: string) {
-    const parsed = new URL(url)
-    return `${parsed.origin}${parsed.pathname}`
-  }
-
-  async function label(url: string) {
-    const description = await store.get<string>(`label:${route(url)}`)
-    const host = new URL(url).hostname
-    return description ? `${host} · ${description}` : host
-  }
-
-  async function describe(url: string, description: string | undefined) {
-    if (description) await store.put(`label:${route(url)}`, description.slice(0, 80))
-  }
-
-  async function count(url: string) {
-    await store.update<number>(`calls:${await label(url)}`, (value) => (value ?? 0) + 1)
-  }
-
-  async function charge(url: string, amount: bigint) {
-    if (amount === 0n) return
-    await store.update<string>(`spent:${await label(url)}`, (value) => {
-      const total = BigInt(value ?? '0') + amount
-      return (total > 0n ? total : 0n).toString()
-    })
-  }
-
-  async function receipt(url: string, text: string) {
-    let parsed: { channelId?: string; intent?: string; spent?: string }
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      return false
+  async function tally(
+    status: Payer.Status,
+    seen: Map<string, { requests: number; spent: bigint }>,
+  ) {
+    for (const service of status.services) {
+      const label = service.description ? `${service.host} · ${service.description}` : service.host
+      const spent = units(service.spent)
+      const before = seen.get(label) ?? { requests: 0, spent: 0n }
+      seen.set(label, { requests: service.requests, spent })
+      if (service.requests > before.requests)
+        await store.update<number>(
+          `calls:${label}`,
+          (value) => (value ?? 0) + service.requests - before.requests,
+        )
+      if (spent !== before.spent)
+        await store.update<string>(`spent:${label}`, (value) => {
+          const total = BigInt(value ?? '0') + spent - before.spent
+          return (total > 0n ? total : 0n).toString()
+        })
     }
-    if (parsed.intent !== 'session' || !parsed.channelId || parsed.spent === undefined) return false
-    await store.put(`url:${parsed.channelId.toLowerCase()}`, url)
-    const spent = BigInt(parsed.spent)
-    let before = 0n
-    await store.update<string>(`seen:${parsed.channelId}`, (value) => {
-      before = BigInt(value ?? '0')
-      return spent.toString()
-    })
-    await charge(url, spent - before)
-    return true
-  }
-
-  async function tool(call: Mcp.Call | undefined, response: Response) {
-    if (!call) return
-    const result = await Mcp.outcome(response)
-    await describe(call.url, result.description ?? call.challenge?.description)
-    if (result.required || !call.challenge) return
-    await count(call.url)
-    if (call.challenge.intent === 'charge')
-      return charge(call.url, BigInt(call.challenge.request?.amount ?? '0'))
-    if (result.receipt) await receipt(call.url, JSON.stringify(result.receipt))
-  }
-
-  function metered(url: string, body: ReadableStream<Uint8Array>) {
-    return Payment.receipts(body, (data) => receipt(url, data))
   }
 
   async function payerOf(
     current: Signing,
     options: { deposit: Payment.Deposit | undefined },
-  ): Promise<Payer> {
-    const { deposit } = options
-    const keyAuthorizationManager = KeyAuthorizationManager.memory()
-    const authorization = current.authorization
-      ? KeyAuthorization.fromRpc(current.authorization)
-      : undefined
-    if (authorization)
-      await keyAuthorizationManager.set(
-        { accessKey: current.keyAddress, address: current.address, chainId: tempo.id },
-        authorization,
-      )
-    const signer = (() => {
-      if (isAddressEqual(current.address, current.keyAddress))
-        return Account.fromSecp256k1(current.key)
-      return current.keyType === 'p256'
-        ? Account.fromP256(current.key, { access: current.address, keyAuthorizationManager })
-        : Account.fromSecp256k1(current.key, { access: current.address, keyAuthorizationManager })
-    })()
-    const client = chainClient(endpoint)
-    let landed: Promise<void> | undefined
-    const landing = () => {
-      if (!authorization) return Promise.resolve()
-      landed ??= land(client, signer, current, authorization).catch((error: unknown) => {
-        landed = undefined
-        throw error
-      })
-      return landed
-    }
-    const lands = <method extends { createCredential: (options: never) => Promise<string> }>(
-      method: method,
-    ): method => {
-      const create = method.createCredential
-      method.createCredential = (async (options: never) => {
-        await landing()
-        return create.call(method, options)
-      }) as method['createCredential']
-      return method
-    }
-    const prefix = `channel:${current.keyAddress.toLowerCase()}:`
-    const cap = deposit ? parseUnits(deposit.maximum, tokenDecimals) : undefined
-    const mppx = Mppx.create({
-      onChallenge: async (challenge) => {
-        if (challenge.intent !== 'session') return undefined
-        for (const [key, value] of await store.list<string>(`${prefix}chan:`)) {
-          const channel = (() => {
-            try {
-              return JSON.parse(value) as Channel
-            } catch {
-              return undefined
-            }
-          })()
-          if (channel && exhausted(channel, { cap, request: challenge.request as Session })) {
-            await store.put(key.replace(`${prefix}chan:`, `${prefix}idle:`), value)
-            await store.delete(key)
-          }
-        }
-        return undefined
+  ): Promise<Payer.Payer> {
+    const prefix = `core:${current.keyAddress.toLowerCase()}:`
+    const seen = new Map<string, { requests: number; spent: bigint }>()
+    const created = await Payer.create({
+      channels: {
+        entries: (await store.list<string>(prefix)).map((entry) => entry[1]),
+        keep: async (key, entry) => {
+          if (entry === undefined) await store.delete(prefix + key)
+          else await store.put(prefix + key, entry)
+        },
       },
-      fetch: async (input, init) => {
-        const url = String(input instanceof Request ? input.url : input)
-        if (Mcp.server(url, servers)) {
-          const call = await Mcp.call(input, init)
-          const response = await network(input, init)
-          await tool(call, response)
-          return response
-        }
-        const response = await network(input, init)
-        if (response.status === 402) {
-          await describe(
-            url,
-            response.headers.get('www-authenticate')?.match(/description="([^"]*)"/)?.[1],
-          )
-          return response
-        }
-        await count(url)
-        const header = response.headers.get('payment-receipt')
-        if (header) await receipt(url, atob(header.replace(/-/g, '+').replace(/_/g, '/')))
-        if (
-          !response.body ||
-          !response.headers.get('content-type')?.startsWith('text/event-stream')
-        )
-          return response
-        return new Response(metered(url, response.body), {
-          headers: response.headers,
-          status: response.status,
-          statusText: response.statusText,
-        })
+      deposit: options.deposit?.opening,
+      fetch: network,
+      module: payments,
+      network: 'mainnet',
+      onChange: (change) => {
+        const status = change.status
+        if (status) tallying = tallying.then(() => tally(status, seen)).catch(() => undefined)
       },
-      methods: [
-        lands(
-          payments.session({
-            account: signer,
-            allowedChainIds: [tempo.id],
-            channelStore: createJsonChannelStore({
-              delete: async (key) => {
-                await store.delete(prefix + key)
-              },
-              get: (key) => store.get<string>(prefix + key),
-              set: (key, value) => store.put(prefix + key, value),
-            }),
-            getClient: () => client,
-            ...(deposit ? { maxDeposit: deposit.maximum, topUpAmount: deposit.topUp } : {}),
-          }),
-        ),
-        lands(
-          payments.charge({
-            account: signer,
-            allowedChainIds: [tempo.id],
-            getClient: () => client,
-          }),
-        ),
-      ],
-      orderChallenges: (candidates) => {
-        const rank = (candidate: (typeof candidates)[number]) => {
-          const request = candidate.challenge.request as {
-            currency?: Address
-            methodDetails?: { machineTokenEnabled?: boolean }
-          }
-          const isMach = !!request.currency && isAddressEqual(request.currency, mach)
-          if (candidate.challenge.intent === 'session') return isMach ? 0 : -1
-          if (candidate.challenge.intent !== 'charge') return -1
-          if (request.methodDetails?.machineTokenEnabled === true) return 1
-          return isMach ? 2 : -1
-        }
-        return candidates
-          .filter((candidate) => rank(candidate) >= 0)
-          .sort((a, b) => rank(a) - rank(b))
-          .slice(0, 1)
-      },
-      polyfill: false,
     })
-    mppx.onPaymentResponse((payment) => {
-      void payment.response.body?.cancel().catch(() => undefined)
-      const url = String(payment.input instanceof Request ? payment.input.url : payment.input)
-      if (Mcp.server(url, servers)) return
-      void describe(url, (payment.challenge as { description?: string }).description)
-      if (payment.challenge.intent !== 'charge') return
-      const request = payment.challenge.request as { amount?: string }
-      void charge(url, BigInt(request.amount ?? '0'))
-    })
-    return {
-      context: deposit ? { depositRaw: parseUnits(deposit.opening, tokenDecimals).toString() } : {},
-      fetch: (input, init) => mppx.fetch(input, init as never),
-    }
+    await created.install(
+      Payer.credentials({
+        address: current.address,
+        authorization: current.authorization,
+        chainId: tempo.id,
+        key: current.key,
+        keyType: current.keyType,
+      }),
+    )
+    return created
   }
 
-  async function pay(): Promise<Payer> {
+  async function pay(): Promise<Payer.Payer> {
     const sealed = await store.get<string>('key')
     if (payer && payer.sealed === sealed) return payer.payer
     const current = await record()
@@ -576,11 +274,10 @@ export function create(options: Create.Options) {
       })()
       const paying = await sponsoring
       const response = await paying.fetch(target, {
-        method: init.method,
-        headers: init.headers,
         body: init.body,
+        headers: init.headers,
+        method: init.method,
         signal: init.signal,
-        context: paying.context,
       })
       if (!response.ok || (await Mcp.outcome(response)).required) await refund(amount)
       return response
@@ -617,11 +314,10 @@ export function create(options: Create.Options) {
     try {
       const current = await pay()
       return await current.fetch(target, {
-        method: init.method,
-        headers: init.headers,
         body: init.body,
+        headers: init.headers,
+        method: init.method,
         signal: init.signal,
-        context: current.context,
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

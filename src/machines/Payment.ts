@@ -1,4 +1,3 @@
-import type { Session } from 'mppx/tempo'
 import type { Address, Hex } from 'viem'
 import * as Mcp from './Mcp.ts'
 
@@ -18,17 +17,9 @@ export type Deposit = {
   topUp: string
 }
 
-export type Channel = {
-  channelId: `0x${string}`
-  cumulativeAmount: string
-  deposit: string
-  descriptor: Session.Precompile.Types.ChannelDescriptor
-  opened: boolean
-}
-
 export type Closing =
-  | { channelId: string; refund: string; state: 'closed' }
-  | { channelId: string; reason: string; state: 'failed' }
+  | { reference: string; state: 'closed'; url: string }
+  | { reason: string; state: 'failed'; url: string }
 
 export type Config = {
   deposit?: Deposit | undefined
@@ -164,82 +155,4 @@ export function price(challenges: readonly Mcp.Challenge[]): bigint | undefined 
     if (BigInt(amount) > highest) highest = BigInt(amount)
   }
   return highest
-}
-
-const receiptEvent = /^event: ?payment-receipt\r?$/m
-const dataLine = /^data: ?(.*?)\r?$/m
-const separator = /\r?\n\r?\n/g
-const finalEvent =
-  /^(event: ?(response\.(completed|failed|incomplete)|message_stop)|data: ?\[DONE\])\r?$/m
-const drainMs = 10_000
-
-export function receipts(
-  body: ReadableStream<Uint8Array>,
-  onReceipt: (data: string) => unknown,
-): ReadableStream<Uint8Array> {
-  const decoder = new TextDecoder()
-  const encoder = new TextEncoder()
-  const reader = body.getReader()
-  let buffer = ''
-  let final = false
-  let pending: Promise<unknown> = Promise.resolve()
-  const take = (event: string) => {
-    if (finalEvent.test(event)) final = true
-    if (!receiptEvent.test(event)) return false
-    const data = dataLine.exec(event)?.[1]
-    if (data) pending = pending.then(() => onReceipt(data)).catch(() => undefined)
-    return true
-  }
-  const scan = (chunk: Uint8Array | undefined) => {
-    buffer += chunk ? decoder.decode(chunk, { stream: true }) : decoder.decode()
-    let out = ''
-    let start = 0
-    for (const match of buffer.matchAll(separator)) {
-      const end = match.index + match[0].length
-      if (!take(buffer.slice(start, match.index))) out += buffer.slice(start, end)
-      start = end
-    }
-    buffer = buffer.slice(start)
-    if (!chunk && buffer && !take(buffer)) out += buffer
-    if (!chunk) buffer = ''
-    return out
-  }
-  const drain = async () => {
-    const timer = setTimeout(() => void reader.cancel().catch(() => undefined), drainMs)
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        scan(value)
-      }
-      scan(undefined)
-    } catch {
-    } finally {
-      clearTimeout(timer)
-    }
-    await pending
-  }
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) {
-          const rest = scan(undefined)
-          if (rest) controller.enqueue(encoder.encode(rest))
-          await pending
-          controller.close()
-          return
-        }
-        const out = scan(value)
-        if (out) {
-          controller.enqueue(encoder.encode(out))
-          return
-        }
-      }
-    },
-    cancel(reason) {
-      if (final) return drain()
-      return reader.cancel(reason)
-    },
-  })
 }

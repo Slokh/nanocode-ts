@@ -1,3 +1,4 @@
+import type * as WasmModule from '../internal/WasmModule.ts'
 import type * as Core from './internal/Core.ts'
 import type * as Mcp from './Mcp.ts'
 import type * as Payment from './Payment.ts'
@@ -63,6 +64,7 @@ export declare namespace create {
     deposit?: Payment.Deposit | undefined
     fetch?: typeof fetch
     kv?: boolean | undefined
+    payments?: WasmModule.Source | undefined
     rpc?: string
     scripts?: boolean
     secret: string | undefined

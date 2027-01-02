@@ -1,6 +1,7 @@
-import type { Address } from 'viem'
+import type * as WasmModule from '../internal/WasmModule.ts'
+import * as Payer from './internal/Payer.ts'
 import * as Mcp from './Mcp.ts'
-import * as Payment from './Payment.ts'
+import type * as Payment from './Payment.ts'
 import * as Wallet from './Wallet.ts'
 
 export const window = 30_000
@@ -20,233 +21,88 @@ export type Ledger = {
   total: bigint
 }
 
+function units(amount: string) {
+  const [whole = '0', fraction = ''] = amount.split('.')
+  return (
+    BigInt(whole) * 10n ** BigInt(Wallet.mach.decimals) +
+    BigInt(fraction.padEnd(Wallet.mach.decimals, '0'))
+  )
+}
+
 export function create(connected: Wallet.AccessKey, options: create.Options = {}) {
   const servers = options.servers ?? Mcp.servers
-  const deposit = options.deposit
-  const prefix = `nanocode.machines.${connected.keyAddress.toLowerCase()}.`
+  const prefix = `nanocode.machines.${connected.keyAddress.toLowerCase()}.core.`
   let ledger: Ledger = { calls: 0, services: [], total: 0n }
   const listeners = new Set<() => void>()
 
-  const labels = new Map<string, string>()
-
-  function route(url: string) {
-    const parsed = new URL(url)
-    return `${parsed.origin}${parsed.pathname}`
-  }
-
-  function charge(url: string, amount: bigint, paid: boolean) {
-    if (amount === 0n && !paid) return
-    const host = new URL(url).hostname.split('.')[0] ?? url
-    const description = labels.get(route(url))
-    const name = description ? `${host} · ${description}` : host
+  function update(status: Payer.Status) {
     const now = Date.now()
-    const found = ledger.services.find((service) => service.name === name)
-    const previous = found ?? { calls: 0, charges: [], name, spent: 0n }
-    const next: Service = {
-      calls: previous.calls + (paid ? 1 : 0),
-      charges: [
-        ...previous.charges.filter((item) => now - item.at < window),
-        ...(amount > 0n ? [{ amount, at: now }] : []),
-      ],
-      name,
-      spent: previous.spent + amount > 0n ? previous.spent + amount : 0n,
-    }
+    const services = status.services.map((entry): Service => {
+      const host = entry.host.split('.')[0] ?? entry.host
+      const name = entry.description ? `${host} · ${entry.description}` : host
+      const spent = units(entry.spent)
+      const previous = ledger.services.find((service) => service.name === name)
+      const amount = spent - (previous?.spent ?? 0n)
+      return {
+        calls: entry.requests,
+        charges: [
+          ...(previous?.charges ?? []).filter((item) => now - item.at < window),
+          ...(amount > 0n ? [{ amount, at: now }] : []),
+        ],
+        name,
+        spent,
+      }
+    })
     ledger = {
-      calls: ledger.calls + (paid ? 1 : 0),
-      services: found
-        ? ledger.services.map((service) => (service === found ? next : service))
-        : [...ledger.services, next],
-      total: ledger.total + amount,
+      calls: services.reduce((sum, service) => sum + service.calls, 0),
+      services,
+      total: services.reduce((sum, service) => sum + service.spent, 0n),
     }
     for (const listener of listeners) listener()
   }
 
-  function receipt(origin: string, text: string, paid: boolean) {
-    let parsed: { channelId?: string; intent?: string; spent?: string }
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      return false
-    }
-    if (parsed.intent !== 'session' || !parsed.channelId || parsed.spent === undefined) return false
-    localStorage.setItem(`${prefix}url.${parsed.channelId}`, origin)
-    const key = `${prefix}spent.${parsed.channelId}`
-    const before = BigInt(localStorage.getItem(key) ?? '0')
-    const spent = BigInt(parsed.spent)
-    localStorage.setItem(key, spent.toString())
-    charge(origin, spent - before, paid)
-    return true
-  }
-
-  async function tool(call: Mcp.Call | undefined, response: Response) {
-    if (!call) return
-    const result = await Mcp.outcome(response)
-    const description = result.description ?? call.challenge?.description
-    if (description) labels.set(route(call.url), description.slice(0, 80))
-    if (result.required || !call.challenge) return
-    if (call.challenge.intent === 'charge')
-      return charge(call.url, BigInt(call.challenge.request?.amount ?? '0'), true)
-    if (!result.receipt || !receipt(call.url, JSON.stringify(result.receipt), true))
-      charge(call.url, 0n, true)
-  }
-
-  function metered(origin: string, body: ReadableStream<Uint8Array>) {
-    return Payment.receipts(body, (data) => receipt(origin, data, false))
-  }
-
   const build = async () => {
-    const [{ createJsonChannelStore, Mppx, tempo: payments }, { parseUnits }, account, client] =
-      await Promise.all([
-        import('mppx/client'),
-        import('viem'),
-        Wallet.signer(connected),
-        Wallet.reader(),
-      ])
-    const mppx = Mppx.create({
-      fetch: async (input, init) => {
-        const origin = String(input instanceof Request ? input.url : input)
-        if (Mcp.server(origin, servers)) {
-          const call = await Mcp.call(input, init)
-          const response = await send(input, Mcp.crossOrigin(init))
-          await tool(call, response)
-          return response
-        }
-        const response = await send(input, init)
-        const description =
-          response.status === 402
-            ? response.headers.get('www-authenticate')?.match(/description="([^"]*)"/)?.[1]
-            : undefined
-        if (description) labels.set(route(origin), description.slice(0, 80))
-        const header = response.headers.get('payment-receipt')
-        if (header) receipt(origin, atob(header.replace(/-/g, '+').replace(/_/g, '/')), true)
-        if (
-          !response.body ||
-          !response.headers.get('content-type')?.startsWith('text/event-stream')
-        )
-          return response
-        const wrapped = new Response(metered(origin, response.body), {
-          headers: response.headers,
-          status: response.status,
-          statusText: response.statusText,
-        })
-        return Object.defineProperty(wrapped, 'url', { value: response.url })
-      },
-      methods: [
-        payments.session({
-          account,
-          allowedChainIds: [Wallet.mach.chainId],
-          channelStore: createJsonChannelStore({
-            delete: (key) => localStorage.removeItem(prefix + key),
-            get: (key) => localStorage.getItem(prefix + key) ?? undefined,
-            set: (key, value) => localStorage.setItem(prefix + key, value),
-          }),
-          getClient: () => client,
-          ...(deposit ? { maxDeposit: deposit.maximum, topUpAmount: deposit.topUp } : {}),
-        }),
-        payments.charge({
-          account,
-          allowedChainIds: [Wallet.mach.chainId],
-          getClient: () => client,
-        }),
-      ],
-      orderChallenges: (candidates) => {
-        const rank = (candidate: (typeof candidates)[number]) => {
-          const request = candidate.challenge.request as {
-            currency?: Address
-            methodDetails?: { machineTokenEnabled?: boolean }
-          }
-          const isMach =
-            !!request.currency && request.currency.toLowerCase() === Wallet.mach.address
-          if (candidate.challenge.intent === 'session') return isMach ? 0 : -1
-          if (candidate.challenge.intent !== 'charge') return -1
-          if (request.methodDetails?.machineTokenEnabled === true) return 1
-          return isMach ? 2 : -1
-        }
-        return candidates
-          .filter((candidate) => rank(candidate) >= 0)
-          .sort((a, b) => rank(a) - rank(b))
-          .slice(0, 1)
-      },
-      polyfill: false,
-    })
-
-    mppx.onPaymentResponse((payment) => {
-      void payment.response.body?.cancel().catch(() => undefined)
-      const origin = String(payment.input instanceof Request ? payment.input.url : payment.input)
-      if (payment.challenge.intent !== 'charge' || Mcp.server(origin, servers)) return
-      const request = payment.challenge.request as { amount?: string }
-      charge(origin, BigInt(request.amount ?? '0'), true)
-    })
-    const context = deposit
-      ? { depositRaw: parseUnits(deposit.opening, Wallet.mach.decimals).toString() }
-      : {}
-    return { context, mppx }
-  }
-
-  function stored() {
-    const found: Payment.Channel[] = []
+    const entries: string[] = []
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index)
-      if (!key?.startsWith(`${prefix}chan:`)) continue
-      const value = localStorage.getItem(key)
-      if (value) found.push(JSON.parse(value) as Payment.Channel)
+      const value = key?.startsWith(prefix) ? localStorage.getItem(key) : null
+      if (value) entries.push(value)
     }
-    return found
-  }
-
-  async function close(): Promise<Payment.Closing[]> {
-    const { mppx } = await (ready ??= build())
-    const idle = stored().filter(
-      (channel) => channel.opened && BigInt(channel.deposit) > BigInt(channel.cumulativeAmount),
-    )
-    return Promise.all(
-      idle.map(async (channel): Promise<Payment.Closing> => {
-        const url = localStorage.getItem(`${prefix}url.${channel.channelId}`)
-        if (!url)
-          return { channelId: channel.channelId, reason: 'no paid URL is known', state: 'failed' }
-        if (Mcp.server(url, servers))
-          return { channelId: channel.channelId, reason: 'MCP channel', state: 'failed' }
-        try {
-          const response = await mppx.fetch(url, {
-            context: {
-              action: 'close',
-              channelId: channel.channelId,
-              cumulativeAmountRaw: channel.cumulativeAmount,
-              descriptor: channel.descriptor,
-            },
-            method: 'POST',
-          })
-          void response.body?.cancel().catch(() => undefined)
-          if (!response.ok)
-            return {
-              channelId: channel.channelId,
-              reason: `close returned ${response.status}`,
-              state: 'failed',
-            }
-          return {
-            channelId: channel.channelId,
-            refund: (BigInt(channel.deposit) - BigInt(channel.cumulativeAmount)).toString(),
-            state: 'closed',
-          }
-        } catch (error) {
-          return {
-            channelId: channel.channelId,
-            reason: error instanceof Error ? error.message : String(error),
-            state: 'failed',
-          }
-        }
+    const payer = await Payer.create({
+      channels: {
+        entries,
+        keep: async (key, entry) => {
+          if (entry === undefined) localStorage.removeItem(prefix + key)
+          else localStorage.setItem(prefix + key, entry)
+        },
+      },
+      deposit: options.deposit?.opening,
+      fetch: (input, init) =>
+        send(input, Mcp.server(input, servers) ? Mcp.crossOrigin(init) : init),
+      module: options.payments,
+      network: 'mainnet',
+      onChange: (change) => {
+        if (change.status) update(change.status)
+      },
+    })
+    await payer.install(
+      Payer.credentials({
+        address: connected.address,
+        authorization: connected.authorization,
+        chainId: Wallet.mach.chainId,
+        key: connected.key,
+        keyType: 'secp256k1',
       }),
     )
+    return payer
   }
 
   let ready: ReturnType<typeof build> | undefined
 
   return {
-    close,
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const { context, mppx } = await (ready ??= build())
-      return mppx.fetch(input, { ...init, context })
-    }) as typeof fetch,
+    close: async () => (await (ready ??= build())).close(),
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
+      (await (ready ??= build())).fetch(input, init)) as typeof fetch,
     ledger: () => ledger,
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -260,6 +116,7 @@ export function create(connected: Wallet.AccessKey, options: create.Options = {}
 export declare namespace create {
   type Options = {
     deposit?: Payment.Deposit | undefined
+    payments?: WasmModule.Source | undefined
     servers?: readonly Mcp.Server[] | undefined
   }
 }

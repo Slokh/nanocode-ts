@@ -11,6 +11,7 @@ import {
   type VerifyBody,
   type VerifyKeyResult,
 } from '../Account.ts'
+import type * as WasmModule from '../../internal/WasmModule.ts'
 import * as Mcp from '../Mcp.ts'
 import type * as Payment from '../Payment.ts'
 import * as Client from './Client.ts'
@@ -34,6 +35,7 @@ function kvStore(kv: SyncKvStorage): Store {
 export class Wallet extends DurableObject<Env.Env> {
   protected deposit: Payment.Deposit | undefined = undefined
   protected kv = false
+  protected payments: WasmModule.Source | undefined = undefined
   protected servers: readonly Mcp.Server[] = Mcp.servers
   protected scripts = true
   protected sponsor: ((env: Env.Env) => Payment.Sponsor | undefined) | undefined = undefined
@@ -43,6 +45,7 @@ export class Wallet extends DurableObject<Env.Env> {
     this.holder ??= createAccount({
       deposit: this.deposit,
       kv: this.kv,
+      payments: this.payments,
       store: kvStore(this.ctx.storage.kv),
       secret: this.env.KEY_SECRET,
       servers: this.servers,
@@ -116,6 +119,7 @@ export function subclass<E extends Env.Env>(options: subclass.Options<E>): typeo
   return class extends Wallet {
     protected override deposit = options.deposit
     protected override kv = options.kv ?? false
+    protected override payments = options.payments
     protected override servers = options.servers
     protected override scripts = scripts
     protected override sponsor = sponsor && ((env: Env.Env) => sponsor(env as E))
@@ -126,6 +130,7 @@ export declare namespace subclass {
   type Options<E extends Env.Env = Env.Env> = {
     deposit?: Payment.Deposit | undefined
     kv?: boolean | undefined
+    payments?: WasmModule.Source | undefined
     scripts?: boolean | undefined
     servers: readonly Mcp.Server[]
     sponsor?: ((env: E) => Payment.Sponsor | undefined) | undefined
@@ -142,6 +147,7 @@ export function create<E extends Env.Env>(options: create.Options<E>) {
     Wallet: subclass<E>({
       deposit: client.deposit,
       kv: options.kv,
+      payments: options.payments,
       scripts: client.scripts,
       servers: client.servers,
       sponsor: options.sponsor,
@@ -159,6 +165,7 @@ export declare namespace create {
     account: Keys.Account<E>
     kv?: boolean
     payment?: Payment.Config
+    payments?: WasmModule.Source | undefined
     scripts?: boolean
     sponsor?: (env: E) => Payment.Sponsor | undefined
   }

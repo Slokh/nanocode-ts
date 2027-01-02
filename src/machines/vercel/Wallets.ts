@@ -1,4 +1,5 @@
 import { defineDoc, type DurableSessions } from 'durable-harness'
+import type * as WasmModule from '../../internal/WasmModule.ts'
 import type * as Gateway from '../../vercel/Gateway.ts'
 import * as Egress from '../../vercel/internal/Egress.ts'
 import * as Payment from '../Payment.ts'
@@ -33,6 +34,7 @@ export function create(options: create.Options) {
       found = createAccount({
         deposit,
         kv: options.kv,
+        payments: options.payments,
         store: store({ sessionId, sessions: options.sessions }),
         secret: options.secret,
         servers,
@@ -102,6 +104,7 @@ export declare namespace create {
     authorize?(request: Request, sessionId: string): Promise<void> | void
     kv?: boolean | undefined
     payment?: Payment.Config
+    payments?: WasmModule.Source | undefined
     rpc?: string
     scripts?: boolean
     secret: string | undefined
