@@ -52,6 +52,17 @@ resume-only = ["dep:memchr", "dep:nanocode-gatelog", "dep:nanocode-zstd"]
 antigravity = ["nanocode/antigravity", "dep:nanocode-app-antigravity"]
 codex = ["nanocode/codex", "dep:nanocode-app-codex"]
 freehand = ["nanocode/freehand"]
+payments = [
+    "dep:futures-channel",
+    "dep:futures-executor",
+    "dep:futures-util",
+    "dep:nanocode-app-payments",
+    "dep:nanocode-http",
+    "dep:nanocode-platform",
+    "dep:nanocode-sync",
+    "dep:serde",
+    "dep:serde_json",
+]
 pi = ["nanocode/pi", "dep:nanocode-app-pi"]
 log-query = ["nanocode/log-query"]
 subagents-lite = ["nanocode/subagents-lite"]
@@ -96,6 +107,7 @@ nanocode = { path = "../nanocodex/crates/nanocode", optional = true, default-fea
 nanocode-app-host = { path = "../nanocodex/crates/app/host", optional = true }
 nanocode-app-antigravity = { path = "../nanocodex/crates/app/antigravity", optional = true }
 nanocode-app-codex = { path = "../nanocodex/crates/app/codex", optional = true }
+nanocode-app-payments = { path = "../nanocodex/crates/app/payments", optional = true }
 nanocode-app-pi = { path = "../nanocodex/crates/app/pi", optional = true }
 nanocode-board = { path = "../nanocodex/crates/runtime/board", optional = true }
 nanocode-code-mode = { path = "../nanocodex/crates/runtime/code-mode", optional = true }
@@ -129,6 +141,9 @@ panic = "abort"
 strip = "symbols"
 
 [profile.board]
+inherits = "wasm"
+
+[profile.payments]
 inherits = "wasm"
 
 [profile.resume]

@@ -1,5 +1,7 @@
 #[cfg(all(target_family = "wasm", feature = "board", not(feature = "agents")))]
 mod board_wasm;
+#[cfg(all(target_family = "wasm", feature = "payments", not(feature = "agents")))]
+mod payments_wasm;
 #[cfg(all(target_family = "wasm", feature = "agents"))]
 mod resume;
 #[cfg(all(
